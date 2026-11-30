@@ -5,12 +5,12 @@ import { Link } from 'react-router-dom';
 import { api, qs } from '../../api.js';
 import { useAction, useApi, usePermissions } from '../../hooks.js';
 import { useBusiness } from '../../business.js';
-import { date, money0, MONTHS, MONTHS_LONG, signedMoney } from '../../format.js';
+import { date, money, money0, monthName, MONTHS, MONTHS_LONG, signedMoney, signedMoney2 } from '../../format.js';
 import Kpi from '../../components/Kpi.jsx';
 import Select from '../../components/Select.jsx';
 import { IncomeExpenseChart } from '../../components/Charts.jsx';
 import { IconArrowDown, IconArrowUp, IconCalendar, IconPlus, IconTrend } from '../../components/Icons.jsx';
-import { t, tn } from '../../i18n/index.js';
+import { dateLocale, t, tn } from '../../i18n/index.js';
 import InvoiceForm from './InvoiceForm.jsx';
 import SessionForm from './SessionForm.jsx';
 import { SessionCard } from './Sessions.jsx';
@@ -61,6 +61,11 @@ export default function Overview() {
             </div>
           </section>
         )}
+
+        <div className="grid grid-2" style={{ alignItems: 'start' }}>
+          <MoneyByMethod o={o} month={thisMonth ? today.slice(0, 7) : null} />
+          <HowItAddsUp o={o} month={thisMonth ? today.slice(0, 7) : null} />
+        </div>
 
         <div className="grid grid-2" style={{ alignItems: 'start' }}>
           <div className="card card-pad">
@@ -159,5 +164,120 @@ export default function Overview() {
       {form?.kind === 'session' && <SessionForm session={form.session} onClose={() => setForm(null)} onSaved={() => { setForm(null); reload(); }} />}
       {form?.kind === 'invoice' && <InvoiceForm clientId={form.clientId} select="all" onClose={() => setForm(null)} onSaved={() => { setForm(null); reload(); }} />}
     </div>
+  );
+}
+
+const round2 = (v) => Math.round(v * 100) / 100 || 0; // || 0: no "-0,00"
+const sum = (list, k) => round2(list.reduce((a, x) => a + x[k], 0));
+const METHOD_GROUPS = [['cash', 'Cash'], ['bank', 'Bank (card + transfer)'], ['other', 'Other']];
+
+/** A period switch: [key, label] options. */
+function PeriodSwitch({ options, value, onChange }) {
+  return (
+    <div className="segmented">
+      {options.map(([k, label]) => <button key={k} type="button" className={value === k ? 'on' : ''} onClick={() => onChange(k)}>{t(label)}</button>)}
+    </div>
+  );
+}
+
+/** The payments and the history of the month (`month`: 'YYYY-MM'), or of the whole year shown when month is null. */
+const inPeriod = (o, month) => ({
+  items: month ? o.items.filter((i) => i.date.startsWith(month)) : o.items,
+  history: month ? o.history.filter((h) => h.month === month) : o.history,
+});
+
+/** Where the money is: what came in and went out in cash, through the bank (card or transfer) and otherwise, and the
+ *  history from before the app (it has no method); the balances add up to the profit. Month, year or all time. */
+function MoneyByMethod({ o, month }) {
+  const [period, setPeriod] = useState(month ? 'month' : 'year');
+  const p = period === 'month' && !month ? 'year' : period;
+  let groups, history;
+  if (p === 'all') {
+    groups = Object.fromEntries(METHOD_GROUPS.map(([g]) => [g, o.allTime[g]]));
+    history = o.allTime.history;
+  } else {
+    const { items, history: h } = inPeriod(o, p === 'month' ? month : null);
+    groups = Object.fromEntries(METHOD_GROUPS.map(([g]) => {
+      const mine = items.filter((i) => i.method === g);
+      return [g, { in: sum(mine.filter((i) => i.kind === 'income'), 'amount'), out: sum(mine.filter((i) => i.kind === 'expense'), 'amount') }];
+    }));
+    history = sum(h, 'value');
+  }
+  const balance = (g) => round2(g.in - g.out);
+  const total = round2(METHOD_GROUPS.reduce((a, [g]) => a + balance(groups[g]), 0) + history);
+  const options = [...(month ? [['month', monthName(month)]] : []), ['year', o.year], ['all', 'All time']];
+  return (
+    <section className="card card-pad">
+      <div className="card-head"><div><h2>{t('Where the money is')}</h2><p>{t('Received minus spent, by how it was paid')}</p></div></div>
+      <PeriodSwitch options={options} value={p} onChange={setPeriod} />
+      <div className="stack" style={{ gap: 10, marginTop: 12 }}>
+        {METHOD_GROUPS.map(([g, label]) => (
+          <div key={g} className="stat-top" style={{ alignItems: 'baseline' }}>
+            <span>{t(label)}<div className="row-sub">{t('received {in} · spent {out}', { in: money(groups[g].in), out: money(groups[g].out) })}</div></span>
+            <strong className={balance(groups[g]) < 0 ? 'neg' : ''}>{signedMoney2(balance(groups[g]))}</strong>
+          </div>
+        ))}
+        <div className="stat-top" style={{ alignItems: 'baseline' }}>
+          <span>{t('Before the app')}<div className="row-sub">{t('the history’s value: no payment method')}</div></span>
+          <strong>{signedMoney2(history)}</strong>
+        </div>
+        <div className="stat-top" style={{ borderTop: '1px solid var(--border)', paddingTop: 8 }}>
+          <strong>{t('Together = profit')}</strong><strong className={total < 0 ? 'neg' : 'pos'}>{signedMoney2(total)}</strong>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+/** A line of How it adds up, opening to its items. */
+const Line = ({ l }) => (
+  <details className="side-item">
+    <summary style={{ display: 'flex', gap: 8, cursor: 'pointer' }}>
+      <span style={{ flex: 1 }}>{l.label} <span className="muted">· {l.rows.length}</span></span><span>{money(l.total)}</span>
+    </summary>
+    <div className="table-wrap"><table style={{ fontSize: 13 }}><tbody>
+      {l.rows.map((r) => <tr key={r.key}><td>{r.date}</td><td>{r.what}</td><td className="muted">{r.how}</td><td className="r">{money(r.amount)}</td></tr>)}
+    </tbody></table></div>
+  </details>
+);
+
+/** How the month's or the year's totals add up: received by source (invoices, receipts, each income category, the
+ *  history from before the app), expenses by category, and the profit; each line opens to its items. */
+function HowItAddsUp({ o, month }) {
+  const [period, setPeriod] = useState(month ? 'month' : 'year');
+  const p = period === 'month' && !month ? 'year' : period;
+  const { items, history } = inPeriod(o, p === 'month' ? month : null);
+  const methodLabel = (i) => (i.payment_method ? t(i.payment_method) : t('no method'));
+  const lines = (kind) => {
+    const m = new Map();
+    for (const i of items.filter((x) => x.kind === kind)) {
+      // Grouped by source or category (not by the shown label, so a category named like "Invoices" stays apart).
+      const k = i.source ?? `c:${i.category ?? ''}`;
+      const label = i.source === 'invoice' ? t('Invoices') : i.source === 'receipt' ? t('Receipts') : i.category || t(kind === 'income' ? 'Other income' : 'No category');
+      (m.get(k) ?? m.set(k, { key: k, label, rows: [] }).get(k)).rows.push({ key: i.id, date: date(i.date), what: i.label || '—', how: methodLabel(i), amount: i.amount });
+    }
+    return [...m.values()].map((l) => ({ ...l, total: sum(l.rows, 'amount') }));
+  };
+  const received = lines('income');
+  if (history.length) received.push({ key: 'history', label: t('Before the app'), total: sum(history, 'value'), rows: history.map((h) => ({
+    key: `${h.entry}-${h.month}`, date: monthName(h.month), what: [h.client, h.service].filter(Boolean).join(' · '),
+    how: h.sessions ? tn(h.sessions, '{n} session', '{n} sessions') : `${h.hours.toLocaleString(dateLocale())} h`, amount: h.value })) });
+  const spent = lines('expense');
+  const totalIn = round2(received.reduce((a, l) => a + l.total, 0)), totalOut = round2(spent.reduce((a, l) => a + l.total, 0));
+  const options = [...(month ? [['month', monthName(month)]] : []), ['year', o.year]];
+  return (
+    <section className="card card-pad">
+      <div className="card-head"><div><h2>{t('How it adds up')}</h2><p>{t('Open a line to see what’s in it')}</p></div></div>
+      <PeriodSwitch options={options} value={p} onChange={setPeriod} />
+      <div className="stack" style={{ gap: 4, marginTop: 12 }}>
+        <div className="stat-top"><strong>{t('Received')}</strong><strong>{money(totalIn)}</strong></div>
+        {received.length ? received.map((l) => <Line key={l.key} l={l} />) : <p className="muted" style={{ margin: 0 }}>{t('Nothing received.')}</p>}
+        <div className="stat-top" style={{ marginTop: 10 }}><strong>{t('Expenses')}</strong><strong>{money(totalOut)}</strong></div>
+        {spent.length ? spent.map((l) => <Line key={l.key} l={l} />) : <p className="muted" style={{ margin: 0 }}>{t('Nothing spent.')}</p>}
+        <div className="stat-top" style={{ borderTop: '1px solid var(--border)', paddingTop: 8, marginTop: 10 }}>
+          <strong>{t('Profit')}</strong><strong className={totalIn - totalOut < 0 ? 'neg' : 'pos'}>{signedMoney2(round2(totalIn - totalOut))}</strong>
+        </div>
+      </div>
+    </section>
   );
 }

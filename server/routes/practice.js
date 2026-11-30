@@ -310,9 +310,9 @@ const historyValue = (h, sessions) => (h.dates ? h.price * sessions : Math.round
  * sessions: 0, minutes: hours × 60, value: price × hours }); value in bani. Hours entries with no month are left out.
  */
 function historyUnits() {
-  return db.prepare(`SELECT h.dates, h.hours, h.price, h.month, c.entity, et.name AS service, et.duration FROM client_history h
-    JOIN clients c ON c.id = h.client_id LEFT JOIN event_types et ON et.id = h.service_id`).all().flatMap((h) => {
-    const base = { entity: h.entity, service: h.service };
+  return db.prepare(`SELECT h.id, h.dates, h.hours, h.price, h.month, c.name AS client, c.entity, et.name AS service, et.duration
+    FROM client_history h JOIN clients c ON c.id = h.client_id LEFT JOIN event_types et ON et.id = h.service_id`).all().flatMap((h) => {
+    const base = { entry: h.id, client: h.client, entity: h.entity, service: h.service };
     if (!h.dates) return h.month ? [{ ...base, month: h.month, sessions: 0, minutes: Math.round(h.hours * 60), value: historyValue(h) }] : [];
     return JSON.parse(h.dates).map(historyDay).map((d) => ({ ...base, date: d.date, sessions: 1, minutes: d.minutes || h.duration || null, value: h.price }));
   });
@@ -938,6 +938,8 @@ router.get('/practice/names-in-use', (req, res) => {
 
 /* ---------------------------------------------------------------------------------------------- overview */
 
+// A payment method as cash, bank (card or transfer) or other (none given counts as other).
+const methodGroup = (m) => (m === 'Cash' ? 'cash' : m === 'Card' || m === 'Bank transfer' ? 'bank' : 'other');
 // The dashboard: the month and the year in money (income = money received), what's owed, and the sessions to see to.
 router.get('/practice/overview', (req, res) => {
   const day = dayParam(req);
@@ -971,8 +973,36 @@ router.get('/practice/overview', (req, res) => {
   const unpaid = loadInvoices('WHERE i.paid = 0', []).reverse(); // oldest first
   const years = [...db.prepare(`SELECT DISTINCT strftime('%Y', date) AS y FROM transactions UNION SELECT DISTINCT strftime('%Y', date)
     FROM appointments`).all().map((r) => r.y), ...units.map((u) => (u.date ?? u.month).slice(0, 4))];
+  // Where the money is: each payment's method as cash, bank (card or transfer) or other (none given counts as other).
+  // The year's payments one by one, with where they came from (an invoice or receipt, else their category), so the
+  // dashboard can show how its totals add up and split them by method for the month and the year; all time as sums.
+  const items = db.prepare(`SELECT t.id, t.kind, t.date, t.amount, t.description, t.payment_method, cat.name AS category,
+    i.kind AS invoice_kind, i.number AS invoice_number, c.name AS client_name FROM transactions t
+    LEFT JOIN categories cat ON cat.id = t.category_id LEFT JOIN invoices i ON i.id = (SELECT MIN(id) FROM invoices WHERE transaction_id = t.id) -- one row per payment
+    LEFT JOIN clients c ON c.id = i.client_id
+    WHERE strftime('%Y', t.date) = ? ORDER BY t.date DESC, t.id DESC`).all(year).map((t) => ({
+    id: t.id, kind: t.kind, date: t.date, amount: toRon(t.amount), method: methodGroup(t.payment_method), payment_method: t.payment_method,
+    source: t.invoice_kind ?? null, category: t.category, label: t.invoice_kind ? [t.client_name, t.invoice_number].filter(Boolean).join(' · ') : t.description,
+  }));
+  // The history in the year, one line per entry and month (its days added up).
+  const history = new Map();
+  for (const u of units) {
+    const ym = (u.date ?? u.month).slice(0, 7);
+    if (ym.slice(0, 4) !== year) continue;
+    const k = `${u.entry}\t${ym}`;
+    const h = history.get(k) ?? history.set(k, { entry: u.entry, month: ym, client: u.client, service: u.service, sessions: 0, hours: 0, value: 0 }).get(k);
+    h.sessions += u.sessions; h.value += u.value;
+    if (!u.sessions) h.hours = Math.round(u.minutes / 60 * 100) / 100;
+  }
+  const allTime = { cash: { in: 0, out: 0 }, bank: { in: 0, out: 0 }, other: { in: 0, out: 0 },
+    history: toRon(units.reduce((s, u) => s + u.value, 0)) };
+  for (const r of db.prepare('SELECT kind, payment_method, SUM(amount) AS s FROM transactions GROUP BY kind, payment_method').all()) {
+    allTime[methodGroup(r.payment_method)][r.kind === 'income' ? 'in' : 'out'] += r.s;
+  }
+  for (const g of ['cash', 'bank', 'other']) allTime[g] = { in: toRon(allTime[g].in), out: toRon(allTime[g].out) };
   res.json({
-    year, months,
+    year, months, items, allTime,
+    history: [...history.values()].map((h) => ({ ...h, value: toRon(h.value) })).sort((a, b) => b.month.localeCompare(a.month)),
     years: [...new Set([...years, day.slice(0, 4)])].sort().reverse(),
     unbilled: { sessions: unbilledSessions, packages: unbilledPackages,
       amount: Math.round((unbilledSessions.reduce((s, a) => s + a.amount, 0) + unbilledPackages.reduce((s, p) => s + p.amount, 0)) * 100) / 100 },
