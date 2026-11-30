@@ -67,7 +67,7 @@ export default {
   '{name} price': 'Preț {name}', Rename: 'Redenumește', 'New service, e.g. Manual therapy': 'Serviciu nou, de ex. Terapie manuală',
 
   // invoices
-  '{doc} (its sessions and packages become “not billed” again)': '{doc} (ședințele și pachetele de pe ea redevin „nefacturate”)',
+  '{doc} (its sessions, packages and history entries become “not billed” again)': '{doc} (ședințele, pachetele și înregistrările din istoric de pe ea redevin „nefacturate”)',
   'What you issued, and whether it’s paid. Ticking “paid” adds the money on the day it was paid.':
     'Ce ai emis și dacă e încasat. Bifa „încasat” adaugă banii în ziua în care au fost încasați.',
   'New invoice or receipt': 'Factură sau chitanță nouă', Year: 'An', 'All years': 'Toți anii',
@@ -91,7 +91,6 @@ export default {
   Expenses: 'Cheltuieli', Profit: 'Profit', 'Sessions done': 'Ședințe efectuate',
   'Invoices and receipts without the paid tick': 'Facturi și chitanțe fără bifa de încasat',
   'Tick when it’s paid (today)': 'Bifează când e încasat (azi)', 'Everything billed is paid.': 'Tot ce s-a facturat e încasat.',
-  'Sessions done outside a package, and packages, with no invoice or receipt': 'Ședințe efectuate în afara unui pachet, și pachete, fără factură sau chitanță',
   '{n} item': '{n} element', '{n} items': '{n de} elemente', 'Nothing waiting to be billed.': 'Nimic de facturat.',
   'Next 7 days': 'Următoarele 7 zile', '{n} session booked': '{n} ședință programată', '{n} sessions booked': '{n de} ședințe programate',
   Schedule: 'Program', 'Nothing booked.': 'Nimic programat.',
@@ -134,6 +133,8 @@ export default {
   'A session on it belongs to another patient': 'O ședință de pe ea aparține altui pacient',
   'A package on it belongs to another patient': 'Un pachet de pe ea aparține altui pacient',
   'A session on it is already on another invoice or receipt': 'O ședință de pe ea este deja pe altă factură sau chitanță',
+  'A history entry on it no longer exists': 'O înregistrare din istoric de pe ea nu mai există', 'A history entry on it belongs to another patient': 'O înregistrare din istoric de pe ea aparține altui pacient',
+  'A history entry on it is already on another invoice or receipt': 'O înregistrare din istoric de pe ea este deja pe altă factură sau chitanță',
   'A package on it is already on another invoice or receipt': 'Un pachet de pe ea este deja pe altă factură sau chitanță',
   // where a session happens
   Where: 'Unde', "At the patient's home": 'La domiciliul pacientului', 'At the practice': 'La cabinet',
@@ -269,10 +270,14 @@ export default {
     'Pachetul „{name}” include deja {n} ședințe efectuate înainte: nu le introduce și aici sau pune-le prețul 0.',
   'what the sessions are worth: their price, or their share of the package': 'cât valorează ședințele: prețul lor sau partea lor din pachet',
   'Hours, and the number of sessions and their value under them': 'Ore și, dedesubt, numărul de ședințe și valoarea lor',
-  'incl. {amount} from before the app': 'incl. {amount} de dinainte de aplicație', 'of it before the app': 'din care înainte de aplicație',
+  'not billed': 'nefacturat',
+  'It’s on {doc}: to change its service, dates, hours or price, take it off there first.': 'Este pe {doc}: ca să-i schimbi serviciul, datele, orele sau prețul, scoate-o mai întâi de acolo.',
+  'It’s on invoice or receipt {number}: take it off there first to change its service, dates, hours or price': 'Este pe factura sau chitanța {number}: scoate-o mai întâi de acolo ca să-i schimbi serviciul, datele, orele sau prețul',
+  'It’s on invoice or receipt {number}: take it off there first to delete it': 'Este pe factura sau chitanța {number}: scoate-o mai întâi de acolo ca s-o ștergi', 'paid · {doc}': 'plătit · {doc}', 'billed · {doc}, not paid': 'facturat · {doc}, neplătit',
+  'Sessions done outside a package, packages and the history from before the app, with no invoice or receipt': 'Ședințe efectuate în afara unui pachet, pachete și istoricul de dinainte de aplicație, fără factură sau chitanță',
   'Where the money is': 'Unde sunt banii', 'Received minus spent, by how it was paid': 'Încasat minus cheltuit, după cum s-a plătit',
   'Bank (card + transfer)': 'Bancă (card + transfer)', 'All time': 'De la început', 'received {in} · spent {out}': 'încasat {in} · cheltuit {out}',
-  'the history’s value: no payment method': 'valoarea istoricului: fără metodă de plată', 'Together = profit': 'Împreună = profit',
+  'Together = profit': 'Împreună = profit',
   'How it adds up': 'Cum se adună', 'Open a line to see what’s in it': 'Deschide un rând ca să vezi ce conține',
   'no method': 'fără metodă', 'No category': 'Fără categorie', 'Nothing received.': 'Nimic încasat.', 'Nothing spent.': 'Nimic cheltuit.',
   'Place': 'Locul', 'Place (optional)': 'Locul (opțional)', 'Place on {date}': 'Locul pe {date}',

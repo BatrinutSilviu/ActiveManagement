@@ -4,8 +4,8 @@
 //
 // Money is counted when it's paid: ticking an invoice or receipt paid adds an income transaction on the day it was
 // paid (shown in Transactions, counted in the account and the month), unticking removes it. What's owed:
-//   - not billed yet: sessions done that aren't in a package, travel fees of home visits done (package or not), and
-//     packages, with no invoice or receipt yet;
+//   - not billed yet: sessions done that aren't in a package, travel fees of home visits done (package or not),
+//     packages, and the history entries from before the app worth something, with no invoice or receipt yet;
 //   - billed, not paid: invoices and receipts without the paid tick.
 import express from 'express';
 import { db, tx } from '../db.js';
@@ -31,11 +31,14 @@ function getClient(id) {
 
 /* --------------------------------------------------------------------------------------------- patients */
 
-// What a patient still owes: sessions done (outside packages) and packages with no invoice yet, and invoices
-// not paid yet. In bani.
+// What a history entry from before the app is worth (bani): its price × its dates, or × its hours (= historyValue below).
+const HISTORY_VALUE_SQL = 'CASE WHEN h.dates IS NOT NULL THEN h.price * json_array_length(h.dates) ELSE CAST(ROUND(h.price * h.hours) AS INTEGER) END';
+// What a patient still owes: sessions done (outside packages), packages and history entries with no invoice yet, and
+// invoices not paid yet. In bani.
 const UNBILLED_SQL = `(SELECT COALESCE(SUM(a.price + a.travel_fee), 0) FROM appointments a WHERE a.client_id = c.id AND a.status = 'done'
     AND a.invoice_id IS NULL)
-  + (SELECT COALESCE(SUM(p.price + p.travel_fee * p.sessions), 0) FROM packages p WHERE p.client_id = c.id AND p.invoice_id IS NULL)`;
+  + (SELECT COALESCE(SUM(p.price + p.travel_fee * p.sessions), 0) FROM packages p WHERE p.client_id = c.id AND p.invoice_id IS NULL)
+  + (SELECT COALESCE(SUM(${HISTORY_VALUE_SQL}), 0) FROM client_history h WHERE h.client_id = c.id AND h.invoice_id IS NULL)`;
 const UNPAID_SQL = '(SELECT COALESCE(SUM(i.amount), 0) FROM invoices i WHERE i.client_id = c.id AND i.paid = 0)';
 
 router.get('/clients', (req, res) => {
@@ -295,12 +298,19 @@ function placeSuggestions(client) {
 
 /** A patient's history from before the app, oldest entry first; duration = the service's, in minutes (for dated entries);
  *  price: per session or per hour, value: what the entry is worth (both RON). */
-export const loadHistory = (clientId) => db.prepare(`SELECT h.id, h.service_id, h.hours, h.dates, h.place, h.price, h.month,
-  et.name AS service_name, et.duration FROM client_history h LEFT JOIN event_types et ON et.id = h.service_id WHERE h.client_id = ? ORDER BY h.id`)
+export const loadHistory = (clientId) => db.prepare(`SELECT h.id, h.service_id, h.hours, h.dates, h.place, h.price, h.month, h.invoice_id,
+  i.kind AS invoice_kind, i.number AS invoice_number, i.paid AS invoice_paid, et.name AS service_name, et.duration
+  FROM client_history h LEFT JOIN event_types et ON et.id = h.service_id LEFT JOIN invoices i ON i.id = h.invoice_id
+  WHERE h.client_id = ? ORDER BY h.id`)
   .all(clientId).map((h) => {
     const dates = h.dates ? JSON.parse(h.dates).map(historyDay) : [];
     return { ...h, kind: h.dates ? 'dates' : 'hours', dates, price: toRon(h.price), value: toRon(historyValue(h, dates.length)) };
   });
+/** History entries from before the app worth something, to bill (`where` on client_history h): amount in RON. */
+const loadBillableHistory = (where, params) => db.prepare(`SELECT h.id, h.client_id, c.name AS client_name, et.name AS service_name, h.hours,
+  json_array_length(h.dates) AS sessions, h.invoice_id, ${HISTORY_VALUE_SQL} AS value FROM client_history h JOIN clients c ON c.id = h.client_id
+  LEFT JOIN event_types et ON et.id = h.service_id WHERE ${where} AND ${HISTORY_VALUE_SQL} > 0 ORDER BY c.name, h.id`).all(...params)
+  .map(({ value, ...h }) => ({ ...h, amount: toRon(value) }));
 // What an entry is worth (bani): its price × its sessions, or × its hours.
 const historyValue = (h, sessions) => (h.dates ? h.price * sessions : Math.round(h.price * h.hours));
 
@@ -334,16 +344,28 @@ router.post('/clients/:id/history', (req, res) => {
   res.json({ id: Number(lastInsertRowid) });
 });
 
+// What an entry is billed for: its service, price, and its dates or hours (not their minutes or places, nor the month).
+const billedFor = (service, hours, dates, price) => JSON.stringify([service, hours, dates ? JSON.parse(dates).map((d) => historyDay(d).date) : null, price]);
+// An entry on an invoice is locked to what was billed, so nothing done later is lost in it: take it off the invoice first.
+const locked = (invoiceId, message) => Object.assign(httpError(400, message),
+  { vars: { number: db.prepare('SELECT number FROM invoices WHERE id = ?').get(invoiceId)?.number || '—' } });
+
 router.put('/client-history/:id', (req, res) => {
-  const row = db.prepare('SELECT client_id FROM client_history WHERE id = ?').get(idParam(req));
+  const row = db.prepare('SELECT * FROM client_history WHERE id = ?').get(idParam(req));
   if (!row) throw httpError(404, 'This entry no longer exists');
   oneEntryPerService(row.client_id, Number(req.body.service_id), idParam(req));
-  const r = db.prepare('UPDATE client_history SET service_id = ?, hours = ?, dates = ?, place = ?, price = ?, month = ? WHERE id = ?').run(...readHistory(req.body), idParam(req));
+  const v = readHistory(req.body);
+  if (row.invoice_id && billedFor(v[0], v[1], v[2], v[4]) !== billedFor(row.service_id, row.hours, row.dates, row.price)) {
+    throw locked(row.invoice_id, 'It’s on invoice or receipt {number}: take it off there first to change its service, dates, hours or price');
+  }
+  const r = db.prepare('UPDATE client_history SET service_id = ?, hours = ?, dates = ?, place = ?, price = ?, month = ? WHERE id = ?').run(...v, idParam(req));
   if (!r.changes) throw httpError(404, 'This entry no longer exists');
   res.json({ ok: true });
 });
 
 router.delete('/client-history/:id', (req, res) => {
+  const row = db.prepare('SELECT invoice_id FROM client_history WHERE id = ?').get(idParam(req));
+  if (row?.invoice_id) throw locked(row.invoice_id, 'It’s on invoice or receipt {number}: take it off there first to delete it');
   db.prepare('DELETE FROM client_history WHERE id = ?').run(idParam(req));
   res.json({ ok: true });
 });
@@ -737,7 +759,8 @@ export function loadInvoices(where, params) {
   return db.prepare(`
     SELECT i.*, c.name AS client_name,
       (SELECT COUNT(*) FROM appointments a WHERE a.invoice_id = i.id) AS sessions,
-      (SELECT GROUP_CONCAT(p.name, ', ') FROM packages p WHERE p.invoice_id = i.id) AS package_names
+      (SELECT GROUP_CONCAT(p.name, ', ') FROM packages p WHERE p.invoice_id = i.id) AS package_names,
+      (SELECT COUNT(*) FROM client_history h WHERE h.invoice_id = i.id) AS history_entries
     FROM invoices i LEFT JOIN clients c ON c.id = i.client_id
     ${where} ORDER BY i.date DESC, i.id DESC`).all(...params).map((i) => ({ ...i, amount: toRon(i.amount) }));
 }
@@ -780,12 +803,14 @@ function readInvoice(body) {
     paid ? text(body.payment_method, 40) : null];
 }
 
-/** Puts the chosen sessions and packages on the invoice (and takes off the ones no longer chosen). */
+/** Puts the chosen sessions, packages and history entries on the invoice (and takes off the ones no longer chosen). */
 function setItems(id, clientId, body) {
   const ids = (k) => [...new Set((Array.isArray(body[k]) ? body[k] : []).map(Number).filter(Boolean))];
   db.prepare('UPDATE appointments SET invoice_id = NULL WHERE invoice_id = ?').run(id);
   db.prepare('UPDATE packages SET invoice_id = NULL WHERE invoice_id = ?').run(id);
-  for (const [table, list, what] of [['appointments', ids('appointment_ids'), 'session'], ['packages', ids('package_ids'), 'package']]) {
+  db.prepare('UPDATE client_history SET invoice_id = NULL WHERE invoice_id = ?').run(id);
+  for (const [table, list, what] of [['appointments', ids('appointment_ids'), 'session'], ['packages', ids('package_ids'), 'package'],
+    ['client_history', ids('history_ids'), 'history entry']]) {
     for (const itemId of list) {
       const row = db.prepare(`SELECT client_id, invoice_id FROM ${table} WHERE id = ?`).get(itemId);
       need(row, `A ${what} on it no longer exists`);
@@ -814,7 +839,7 @@ router.get('/invoices/next-number', (req, res) => {
 });
 
 // What can go on an invoice for this patient: sessions done with something to pay (their price outside a package, their
-// travel fee either way), and packages, with no invoice yet
+// travel fee either way), packages, and history entries from before the app worth something, with no invoice yet
 // (or already on invoice `invoice_id`, when editing it).
 router.get('/clients/:id/billable', (req, res) => {
   const id = idParam(req), inv = Number(req.query.invoice_id) || -1;
@@ -822,6 +847,7 @@ router.get('/clients/:id/billable', (req, res) => {
     appointments: loadAppointments(`WHERE a.client_id = ? AND a.status = 'done' AND a.price + a.travel_fee > 0
       AND (a.invoice_id IS NULL OR a.invoice_id = ?)`, [id, inv]),
     packages: loadPackages('WHERE p.client_id = ? AND p.price + p.travel_fee > 0 AND (p.invoice_id IS NULL OR p.invoice_id = ?)', [id, inv]),
+    history: loadBillableHistory('h.client_id = ? AND (h.invoice_id IS NULL OR h.invoice_id = ?)', [id, inv]),
   });
 });
 
@@ -830,7 +856,8 @@ router.get('/invoices/:id', (req, res) => {
   if (!i) throw httpError(404, 'This invoice no longer exists');
   res.json({ ...i,
     appointment_ids: db.prepare('SELECT id FROM appointments WHERE invoice_id = ?').all(i.id).map((r) => r.id),
-    package_ids: db.prepare('SELECT id FROM packages WHERE invoice_id = ?').all(i.id).map((r) => r.id) });
+    package_ids: db.prepare('SELECT id FROM packages WHERE invoice_id = ?').all(i.id).map((r) => r.id),
+    history_ids: db.prepare('SELECT id FROM client_history WHERE invoice_id = ?').all(i.id).map((r) => r.id) });
 });
 
 router.post('/invoices', (req, res) => {
@@ -872,7 +899,7 @@ router.put('/invoices/:id/paid', (req, res) => {
   res.json({ ok: true });
 });
 
-// Its sessions and packages are billable again; its payment (if any) goes from the money.
+// Its sessions, packages and history entries are billable again; its payment (if any) goes from the money.
 router.delete('/invoices/:id', (req, res) => {
   const i = db.prepare('SELECT * FROM invoices WHERE id = ?').get(idParam(req));
   if (!i) return res.json({ ok: true });
@@ -944,8 +971,7 @@ const methodGroup = (m) => (m === 'Cash' ? 'cash' : m === 'Card' || m === 'Bank 
 router.get('/practice/overview', (req, res) => {
   const day = dayParam(req);
   const year = /^\d{4}$/.test(req.query.year || '') ? req.query.year : day.slice(0, 4);
-  // history: what the history from before the app is worth in the month (counted in income, profit and sessions too).
-  const months = Array.from({ length: 12 }, (_, i) => ({ month: i + 1, income: 0, expenses: 0, profit: 0, sessions: 0, history: 0 }));
+  const months = Array.from({ length: 12 }, (_, i) => ({ month: i + 1, income: 0, expenses: 0, profit: 0, sessions: 0 }));
   for (const t of db.prepare(`SELECT kind, CAST(strftime('%m', date) AS INTEGER) AS m, SUM(amount) AS s FROM transactions
     WHERE strftime('%Y', date) = ? GROUP BY kind, m`).all(year)) {
     months[t.m - 1][t.kind === 'income' ? 'income' : 'expenses'] += toRon(t.s);
@@ -953,23 +979,14 @@ router.get('/practice/overview', (req, res) => {
   for (const a of db.prepare(`SELECT CAST(strftime('%m', date) AS INTEGER) AS m, COUNT(*) AS n FROM appointments
     WHERE status = 'done' AND strftime('%Y', date) = ? GROUP BY m`).all(year)) months[a.m - 1].sessions = a.n;
   const units = historyUnits();
-  const historyBani = Array(12).fill(0);
-  for (const u of units) {
-    const ym = u.date ?? u.month;
-    if (ym.slice(0, 4) !== year) continue;
-    const i = Number(ym.slice(5, 7)) - 1;
-    historyBani[i] += u.value;
-    months[i].sessions += u.sessions;
-  }
-  for (const [i, m] of months.entries()) {
-    m.history = toRon(historyBani[i]);
-    m.income = Math.round((m.income + m.history) * 100) / 100;
-    m.profit = Math.round((m.income - m.expenses) * 100) / 100;
-  }
+  // The history from before the app: its dated days count as sessions done; its money only once paid (it's owed until billed).
+  for (const u of units) if ((u.date ?? u.month).slice(0, 4) === year) months[Number((u.date ?? u.month).slice(5, 7)) - 1].sessions += u.sessions;
+  for (const m of months) m.profit = Math.round((m.income - m.expenses) * 100) / 100;
 
   const unbilledSessions = loadAppointments(`WHERE a.status = 'done' AND a.price + a.travel_fee > 0 AND a.invoice_id IS NULL`, [],
     'ORDER BY a.date');
   const unbilledPackages = loadPackages('WHERE p.price + p.travel_fee > 0 AND p.invoice_id IS NULL', []);
+  const unbilledHistory = loadBillableHistory('h.invoice_id IS NULL', []);
   const unpaid = loadInvoices('WHERE i.paid = 0', []).reverse(); // oldest first
   const years = [...db.prepare(`SELECT DISTINCT strftime('%Y', date) AS y FROM transactions UNION SELECT DISTINCT strftime('%Y', date)
     FROM appointments`).all().map((r) => r.y), ...units.map((u) => (u.date ?? u.month).slice(0, 4))];
@@ -984,28 +1001,16 @@ router.get('/practice/overview', (req, res) => {
     id: t.id, kind: t.kind, date: t.date, amount: toRon(t.amount), method: methodGroup(t.payment_method), payment_method: t.payment_method,
     source: t.invoice_kind ?? null, category: t.category, label: t.invoice_kind ? [t.client_name, t.invoice_number].filter(Boolean).join(' · ') : t.description,
   }));
-  // The history in the year, one line per entry and month (its days added up).
-  const history = new Map();
-  for (const u of units) {
-    const ym = (u.date ?? u.month).slice(0, 7);
-    if (ym.slice(0, 4) !== year) continue;
-    const k = `${u.entry}\t${ym}`;
-    const h = history.get(k) ?? history.set(k, { entry: u.entry, month: ym, client: u.client, service: u.service, sessions: 0, hours: 0, value: 0 }).get(k);
-    h.sessions += u.sessions; h.value += u.value;
-    if (!u.sessions) h.hours = Math.round(u.minutes / 60 * 100) / 100;
-  }
-  const allTime = { cash: { in: 0, out: 0 }, bank: { in: 0, out: 0 }, other: { in: 0, out: 0 },
-    history: toRon(units.reduce((s, u) => s + u.value, 0)) };
+  const allTime = { cash: { in: 0, out: 0 }, bank: { in: 0, out: 0 }, other: { in: 0, out: 0 } };
   for (const r of db.prepare('SELECT kind, payment_method, SUM(amount) AS s FROM transactions GROUP BY kind, payment_method').all()) {
     allTime[methodGroup(r.payment_method)][r.kind === 'income' ? 'in' : 'out'] += r.s;
   }
   for (const g of ['cash', 'bank', 'other']) allTime[g] = { in: toRon(allTime[g].in), out: toRon(allTime[g].out) };
   res.json({
     year, months, items, allTime,
-    history: [...history.values()].map((h) => ({ ...h, value: toRon(h.value) })).sort((a, b) => b.month.localeCompare(a.month)),
     years: [...new Set([...years, day.slice(0, 4)])].sort().reverse(),
-    unbilled: { sessions: unbilledSessions, packages: unbilledPackages,
-      amount: Math.round((unbilledSessions.reduce((s, a) => s + a.amount, 0) + unbilledPackages.reduce((s, p) => s + p.amount, 0)) * 100) / 100 },
+    unbilled: { sessions: unbilledSessions, packages: unbilledPackages, history: unbilledHistory,
+      amount: Math.round([...unbilledSessions, ...unbilledPackages, ...unbilledHistory].reduce((s, x) => s + x.amount, 0) * 100) / 100 },
     unpaid: { list: unpaid, amount: Math.round(unpaid.reduce((s, i) => s + i.amount, 0) * 100) / 100 },
     toConfirm: loadAppointments("WHERE a.status = 'scheduled' AND a.date < ?", [day]),
     upcoming: loadAppointments("WHERE a.status = 'scheduled' AND a.date BETWEEN ? AND ?", [day, addDays(day, 6)]),

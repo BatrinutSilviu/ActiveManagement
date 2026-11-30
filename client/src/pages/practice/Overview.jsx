@@ -10,7 +10,7 @@ import Kpi from '../../components/Kpi.jsx';
 import Select from '../../components/Select.jsx';
 import { IncomeExpenseChart } from '../../components/Charts.jsx';
 import { IconArrowDown, IconArrowUp, IconCalendar, IconPlus, IconTrend } from '../../components/Icons.jsx';
-import { dateLocale, t, tn } from '../../i18n/index.js';
+import { t, tn } from '../../i18n/index.js';
 import InvoiceForm from './InvoiceForm.jsx';
 import SessionForm from './SessionForm.jsx';
 import { SessionCard } from './Sessions.jsx';
@@ -26,8 +26,6 @@ export default function Overview() {
   const [err, run] = useAction(reload);
   if (!o) return null;
   const thisMonth = o.year === today.slice(0, 4) ? o.months[Number(today.slice(5, 7)) - 1] : null;
-  // The history from before the app counts as money received: shown apart so it isn't mistaken for invoices.
-  const anyHistory = o.months.some((m) => m.history);
   const total = (k) => o.months.reduce((s, m) => s + m[k], 0);
   const status = (a, s) => {
     const cancel_reason = s === 'cancelled' ? window.prompt(t('Reason for cancelling (optional):')) : null;
@@ -36,7 +34,7 @@ export default function Overview() {
   };
   // Not billed yet, per patient: one "Bill" for all of theirs.
   const owing = new Map();
-  for (const x of [...o.unbilled.sessions, ...o.unbilled.packages]) {
+  for (const x of [...o.unbilled.sessions, ...o.unbilled.packages, ...o.unbilled.history]) {
     const e = owing.get(x.client_id) || { id: x.client_id, name: x.client_name, amount: 0, n: 0 };
     e.amount += x.amount ?? x.price; e.n++;
     owing.set(x.client_id, e);
@@ -54,7 +52,7 @@ export default function Overview() {
           <section className="stack">
             <div className="section-head"><h2>{MONTHS_LONG[thisMonth.month - 1]}</h2></div>
             <div className="grid grid-kpi">
-              <Kpi label={t('Received')} value={money0(thisMonth.income)} icon={IconArrowUp} tone="income" sub={thisMonth.history ? t('incl. {amount} from before the app', { amount: money0(thisMonth.history) }) : t('paid invoices, receipts and other income')} />
+              <Kpi label={t('Received')} value={money0(thisMonth.income)} icon={IconArrowUp} tone="income" sub={t('paid invoices, receipts and other income')} />
               <Kpi label={t('Expenses')} value={money0(thisMonth.expenses)} icon={IconArrowDown} tone="expense" />
               <Kpi label={t('Profit')} hero value={signedMoney(thisMonth.profit)} icon={IconTrend} tone="profit" />
               <Kpi label={t(`${Term('events')} done`)} value={thisMonth.sessions} icon={IconCalendar} />
@@ -82,7 +80,7 @@ export default function Overview() {
             )) : <p className="muted" style={{ margin: 0 }}>{t('Everything billed is paid.')}</p>}
           </div>
           <div className="card card-pad">
-            <div className="card-head"><div><h2>{t('Not billed yet')} · {money0(o.unbilled.amount)}</h2><p>{t(`${Term('events')} done outside a package, and packages, with no invoice or receipt`)}</p></div></div>
+            <div className="card-head"><div><h2>{t('Not billed yet')} · {money0(o.unbilled.amount)}</h2><p>{t(`${Term('events')} done outside a package, packages and the history from before the app, with no invoice or receipt`)}</p></div></div>
             {owing.size ? [...owing.values()].map((e) => (
               <div key={e.id} className="side-item" style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
                 <div style={{ flex: 1 }}><Link to={`/patients/${e.id}`}>{e.name}</Link><div className="row-sub">{tn(e.n, '{n} item', '{n} items')}</div></div>
@@ -146,12 +144,11 @@ export default function Overview() {
           </div>
           <div className="card table-wrap">
             <table>
-              <thead><tr><th>{t('Month')}</th><th className="r">{t(Term('events'))}</th><th className="r">{t('Received')}</th>{anyHistory && <th className="r">{t('of it before the app')}</th>}<th className="r">{t('Expenses')}</th><th className="r">{t('Profit')}</th></tr></thead>
+              <thead><tr><th>{t('Month')}</th><th className="r">{t(Term('events'))}</th><th className="r">{t('Received')}</th><th className="r">{t('Expenses')}</th><th className="r">{t('Profit')}</th></tr></thead>
               <tbody>
                 {o.months.filter((m) => m.income || m.expenses || m.sessions).map((m) => (
                   <tr key={m.month}>
                     <td>{MONTHS_LONG[m.month - 1]}</td><td className="r">{m.sessions}</td><td className="r">{money0(m.income)}</td>
-                    {anyHistory && <td className="r">{m.history ? money0(m.history) : <span className="muted">—</span>}</td>}
                     <td className="r">{money0(m.expenses)}</td><td className={`r ${m.profit < 0 ? 'neg' : 'pos'}`}>{signedMoney(m.profit)}</td>
                   </tr>
                 ))}
@@ -180,31 +177,26 @@ function PeriodSwitch({ options, value, onChange }) {
   );
 }
 
-/** The payments and the history of the month (`month`: 'YYYY-MM'), or of the whole year shown when month is null. */
-const inPeriod = (o, month) => ({
-  items: month ? o.items.filter((i) => i.date.startsWith(month)) : o.items,
-  history: month ? o.history.filter((h) => h.month === month) : o.history,
-});
+/** The payments of the month (`month`: 'YYYY-MM'), or of the whole year shown when month is null. */
+const inPeriod = (o, month) => (month ? o.items.filter((i) => i.date.startsWith(month)) : o.items);
 
-/** Where the money is: what came in and went out in cash, through the bank (card or transfer) and otherwise, and the
- *  history from before the app (it has no method); the balances add up to the profit. Month, year or all time. */
+/** Where the money is: what came in and went out in cash, through the bank (card or transfer) and otherwise; the
+ *  balances add up to the profit. Month, year or all time. */
 function MoneyByMethod({ o, month }) {
   const [period, setPeriod] = useState(month ? 'month' : 'year');
   const p = period === 'month' && !month ? 'year' : period;
-  let groups, history;
+  let groups;
   if (p === 'all') {
     groups = Object.fromEntries(METHOD_GROUPS.map(([g]) => [g, o.allTime[g]]));
-    history = o.allTime.history;
   } else {
-    const { items, history: h } = inPeriod(o, p === 'month' ? month : null);
+    const items = inPeriod(o, p === 'month' ? month : null);
     groups = Object.fromEntries(METHOD_GROUPS.map(([g]) => {
       const mine = items.filter((i) => i.method === g);
       return [g, { in: sum(mine.filter((i) => i.kind === 'income'), 'amount'), out: sum(mine.filter((i) => i.kind === 'expense'), 'amount') }];
     }));
-    history = sum(h, 'value');
   }
   const balance = (g) => round2(g.in - g.out);
-  const total = round2(METHOD_GROUPS.reduce((a, [g]) => a + balance(groups[g]), 0) + history);
+  const total = round2(METHOD_GROUPS.reduce((a, [g]) => a + balance(groups[g]), 0));
   const options = [...(month ? [['month', monthName(month)]] : []), ['year', o.year], ['all', 'All time']];
   return (
     <section className="card card-pad">
@@ -217,10 +209,6 @@ function MoneyByMethod({ o, month }) {
             <strong className={balance(groups[g]) < 0 ? 'neg' : ''}>{signedMoney2(balance(groups[g]))}</strong>
           </div>
         ))}
-        <div className="stat-top" style={{ alignItems: 'baseline' }}>
-          <span>{t('Before the app')}<div className="row-sub">{t('the history’s value: no payment method')}</div></span>
-          <strong>{signedMoney2(history)}</strong>
-        </div>
         <div className="stat-top" style={{ borderTop: '1px solid var(--border)', paddingTop: 8 }}>
           <strong>{t('Together = profit')}</strong><strong className={total < 0 ? 'neg' : 'pos'}>{signedMoney2(total)}</strong>
         </div>
@@ -241,12 +229,12 @@ const Line = ({ l }) => (
   </details>
 );
 
-/** How the month's or the year's totals add up: received by source (invoices, receipts, each income category, the
- *  history from before the app), expenses by category, and the profit; each line opens to its items. */
+/** How the month's or the year's totals add up: received by source (invoices, receipts, each income category),
+ *  expenses by category, and the profit; each line opens to its items. */
 function HowItAddsUp({ o, month }) {
   const [period, setPeriod] = useState(month ? 'month' : 'year');
   const p = period === 'month' && !month ? 'year' : period;
-  const { items, history } = inPeriod(o, p === 'month' ? month : null);
+  const items = inPeriod(o, p === 'month' ? month : null);
   const methodLabel = (i) => (i.payment_method ? t(i.payment_method) : t('no method'));
   const lines = (kind) => {
     const m = new Map();
@@ -259,9 +247,6 @@ function HowItAddsUp({ o, month }) {
     return [...m.values()].map((l) => ({ ...l, total: sum(l.rows, 'amount') }));
   };
   const received = lines('income');
-  if (history.length) received.push({ key: 'history', label: t('Before the app'), total: sum(history, 'value'), rows: history.map((h) => ({
-    key: `${h.entry}-${h.month}`, date: monthName(h.month), what: [h.client, h.service].filter(Boolean).join(' · '),
-    how: h.sessions ? tn(h.sessions, '{n} session', '{n} sessions') : `${h.hours.toLocaleString(dateLocale())} h`, amount: h.value })) });
   const spent = lines('expense');
   const totalIn = round2(received.reduce((a, l) => a + l.total, 0)), totalOut = round2(spent.reduce((a, l) => a + l.total, 0));
   const options = [...(month ? [['month', monthName(month)]] : []), ['year', o.year]];

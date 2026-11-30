@@ -230,14 +230,17 @@ export function History({ c, reload }) {
       placeholder={t('Place (optional)')} aria-label={label} style={style} />
   );
   const addOnEnter = (e) => { if (e.key === 'Enter') { e.preventDefault(); setF(withDay); } }; // Enter adds the date, not saves
+  // On an invoice or receipt: what was billed (service, dates or hours, price) stays; minutes, places and month can change.
+  const billed = !!f?.invoice_id;
   const editor = f && (
     <form onSubmit={save} style={{ display: 'grid', gap: 8, padding: '6px 0' }}>
+      {billed && <p className="hint" style={{ margin: 0 }}>{t('It’s on {doc}: to change its service, dates, hours or price, take it off there first.', { doc: docLabel({ kind: f.invoice_kind, number: f.invoice_number }) })}</p>}
       <div className="segmented" style={{ justifySelf: 'start' }}>
-        <button type="button" className={f.kind === 'hours' ? 'on' : ''} onClick={() => setF(withPrice(f, { kind: 'hours' }))}>{t('Hours spent')}</button>
-        <button type="button" className={f.kind === 'dates' ? 'on' : ''} onClick={() => setF(withPrice(f, { kind: 'dates' }))}>{t('Dates done')}</button>
+        <button type="button" disabled={billed} className={f.kind === 'hours' ? 'on' : ''} onClick={() => setF(withPrice(f, { kind: 'hours' }))}>{t('Hours spent')}</button>
+        <button type="button" disabled={billed} className={f.kind === 'dates' ? 'on' : ''} onClick={() => setF(withPrice(f, { kind: 'dates' }))}>{t('Dates done')}</button>
       </div>
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-        <Select value={f.service_id ? String(f.service_id) : ''} required style={{ flex: '1 1 160px' }}
+        <Select value={f.service_id ? String(f.service_id) : ''} required disabled={billed} style={{ flex: '1 1 160px' }}
           // The usual duration of the service fills the duration of the next date (when it hasn't been typed).
           onChange={(e) => setF(withPrice(f, { service_id: e.target.value, mins: f.mins === '' || f.mins === usual(f.service_id) ? usual(e.target.value) : f.mins }))}>
           <option value="">{t('— choose —')}</option>
@@ -247,10 +250,10 @@ export function History({ c, reload }) {
         </Select>
         {f.kind === 'hours' && (
           <input type="number" min="0.25" step="0.25" inputMode="decimal" value={f.hours ?? ''} onChange={(e) => setF({ ...f, hours: e.target.value })}
-            required placeholder={t('Hours')} aria-label={t('Hours')} style={{ width: 100 }} />
+            required disabled={billed} placeholder={t('Hours')} aria-label={t('Hours')} style={{ width: 100 }} />
         )}
         <input type="number" min="0" step="0.01" inputMode="decimal" value={f.price ?? ''} onChange={(e) => setF({ ...f, price: e.target.value === '' ? '' : Number(e.target.value) })}
-          required placeholder={t('Price')} aria-label={t(f.kind === 'dates' ? 'Price per session' : 'Price per hour')} style={{ width: 100 }} />
+          required disabled={billed} placeholder={t('Price')} aria-label={t(f.kind === 'dates' ? 'Price per session' : 'Price per hour')} style={{ width: 100 }} />
         <span className="muted">{t(f.kind === 'dates' ? 'RON / session' : 'RON / hour')}</span>
         {f.kind === 'hours' && <input type="month" value={f.month || ''} onChange={(e) => setF({ ...f, month: e.target.value })}
           aria-label={t('Month done')} title={t('Month done')} placeholder="2025-06" style={{ width: 170 }} />}
@@ -259,7 +262,7 @@ export function History({ c, reload }) {
       </div>
       {f.kind === 'dates' && (
         <>
-          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+          {!billed && <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
             <input type="date" value={f.day} onChange={(e) => setF({ ...f, day: e.target.value })} aria-label={t('Date')} style={{ width: 170 }}
               onKeyDown={addOnEnter} />
             <input type="number" min="1" max="1440" step="1" inputMode="numeric" value={f.mins} onChange={(e) => setF({ ...f, mins: e.target.value })}
@@ -268,7 +271,7 @@ export function History({ c, reload }) {
             <span className="muted">min</span>
             {placeInput(f.place, (v) => setF((x) => ({ ...x, place: v })), t('Place'), { flex: '1 1 180px' }, addOnEnter)}
             <button type="button" className="btn btn-sm" onClick={() => setF(withDay(f))} disabled={!f.day}><IconPlus width="14" />{t('Add')}</button>
-          </div>
+          </div>}
           {f.dates.length ? (
             <div style={{ display: 'grid', gap: 4 }}>
               {f.dates.map((d, i) => (
@@ -280,7 +283,7 @@ export function History({ c, reload }) {
                   <span className="muted">min</span>
                   {placeInput(d.place, (v) => setF({ ...f, dates: f.dates.map((x, j) => (j === i ? { ...x, place: v || null } : x)) }),
                     t('Place on {date}', { date: date(d.date) }), { flex: '1 1 180px' })}
-                  <button type="button" className="icon-btn" aria-label={t('Remove {date}', { date: date(d.date) })}
+                  <button type="button" className="icon-btn" disabled={billed} aria-label={t('Remove {date}', { date: date(d.date) })}
                     onClick={() => setF({ ...f, dates: f.dates.filter((x) => x.date !== d.date) })}><IconTrash width="14" /></button>
                 </div>
               ))}
@@ -320,7 +323,9 @@ export function History({ c, reload }) {
               {h.dates.map((d) => { const extra = [d.minutes && `${d.minutes} min`, d.place].filter(Boolean).join(', ');
                 return `${date(d.date)}${extra ? ` (${extra})` : ''}`; }).join('; ')}</div>}
             {h.kind === 'hours' && (h.month || h.place) && <div className="muted" style={{ fontSize: 12.5 }}>{[h.month && monthName(h.month), h.place].filter(Boolean).join(' · ')}</div>}
-            {h.price != null && <div className="muted" style={{ fontSize: 12.5 }}>{t(h.kind === 'dates' ? '{price} / session' : '{price} / hour', { price: money(h.price) })}</div>}
+            {h.price != null && <div className="muted" style={{ fontSize: 12.5 }}>{t(h.kind === 'dates' ? '{price} / session' : '{price} / hour', { price: money(h.price) })}
+              {/* Owed until billed: on an invoice or receipt, then paid with it. */}
+              {h.value > 0 && ` · ${h.invoice_id ? t(h.invoice_paid ? 'paid · {doc}' : 'billed · {doc}, not paid', { doc: docLabel({ kind: h.invoice_kind, number: h.invoice_number }) }) : t('not billed')}`}</div>}
           </div>
           <strong style={{ whiteSpace: 'nowrap' }}>{h.kind === 'dates'
             ? <>{tn(h.dates.length, '{n} session', '{n} sessions')}{minutes(h) ? <span className="muted" style={{ fontWeight: 400 }}> · {estimated(h) ? '≈ ' : ''}{hoursLabel(minutes(h))} h</span> : null}</>
@@ -328,7 +333,7 @@ export function History({ c, reload }) {
           {canEdit && <span className="note-actions">
             <button className="icon-btn" aria-label={t('Edit')}
               onClick={() => setF({ ...h, hours: h.hours ?? '', day: '', mins: h.duration || '', place: (h.kind === 'dates' ? h.dates.at(-1)?.place : h.place) || '', month: h.month || '' })}><IconEdit width="15" /></button>
-            <button className="icon-btn" aria-label={t('Delete')} onClick={() => confirmDelete(t('this entry')) && run(() => api.del(`/client-history/${h.id}`))}><IconTrash width="15" /></button>
+            {!h.invoice_id && <button className="icon-btn" aria-label={t('Delete')} onClick={() => confirmDelete(t('this entry')) && run(() => api.del(`/client-history/${h.id}`))}><IconTrash width="15" /></button>}
           </span>}
         </div>
       ))) : !f && <p className="muted" style={{ margin: 0 }}>{t('Nothing entered.')}</p>}

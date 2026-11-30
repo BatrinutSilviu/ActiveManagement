@@ -1034,6 +1034,10 @@ if (!columns('client_history').includes('price')) {
       ELSE CAST(ROUND(et.default_fee * 60.0 / COALESCE(NULLIF(et.duration, 0), 60)) AS INTEGER) END
       FROM event_types et WHERE et.id = client_history.service_id), 0);`);
 }
+// The history from before the app is owed until billed: the invoice or receipt an entry is on (like sessions and packages).
+if (!columns('client_history').includes('invoice_id')) {
+  db.exec('ALTER TABLE client_history ADD COLUMN invoice_id INTEGER REFERENCES invoices(id) ON DELETE SET NULL');
+}
 // The advance each person pays to hold their place (bani, 0 = none), part of the price; and which attendees paid it.
 if (!columns('events').includes('advance_fee')) db.exec('ALTER TABLE events ADD COLUMN advance_fee INTEGER NOT NULL DEFAULT 0');
 if (!columns('event_attendees').includes('advance_paid')) db.exec('ALTER TABLE event_attendees ADD COLUMN advance_paid INTEGER NOT NULL DEFAULT 0');

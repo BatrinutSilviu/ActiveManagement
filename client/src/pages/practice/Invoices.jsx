@@ -26,7 +26,7 @@ export default function Invoices() {
   const unpaid = list.filter((i) => !i.paid);
   const years = Array.from({ length: 5 }, (_, i) => String(Number(localToday().slice(0, 4)) - i));
   const tick = (i, paid) => run(() => api.put(`/invoices/${i.id}/paid`, { paid, paid_date: localToday() }));
-  const del = (i) => confirmDelete(t(`{doc} (its ${term('events')} and packages become “not billed” again)`, { doc: docLabel(i)[0].toLowerCase() + docLabel(i).slice(1) }))
+  const del = (i) => confirmDelete(t(`{doc} (its ${term('events')}, packages and history entries become “not billed” again)`, { doc: docLabel(i)[0].toLowerCase() + docLabel(i).slice(1) }))
     && run(() => api.del(`/invoices/${i.id}`));
 
   return (
@@ -75,7 +75,7 @@ export default function Invoices() {
                   </td>
                   <td className="hide-sm">{i.client_id ? <Link to={`/patients/${i.client_id}`}>{i.client_name}</Link> : <span className="muted">—</span>}</td>
                   <td className="hide-sm cell-wrap secondary">
-                    {[i.sessions ? tn(i.sessions, `{n} ${term('event')}`, `{n} ${term('events')}`) : null, i.package_names, i.description].filter(Boolean).join(' · ') || '—'}
+                    {[i.sessions ? tn(i.sessions, `{n} ${term('event')}`, `{n} ${term('events')}`) : null, i.package_names, i.history_entries ? t('Before the app') : null, i.description].filter(Boolean).join(' · ') || '—'}
                   </td>
                   <td className={`r ${i.paid ? '' : 'neg'}`}>{money0(i.amount)}</td>
                   {canEdit && <td className="r actions">

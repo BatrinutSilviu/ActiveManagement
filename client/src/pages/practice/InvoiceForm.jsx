@@ -4,17 +4,17 @@ import { useEffect, useState } from 'react';
 import { api } from '../../api.js';
 import { useApi } from '../../hooks.js';
 import { useBusiness } from '../../business.js';
-import { CURRENCY, date, money0 } from '../../format.js';
+import { CURRENCY, date, money0, number } from '../../format.js';
 import Modal from '../../components/Modal.jsx';
 import Select from '../../components/Select.jsx';
 import { PAYMENT_METHODS } from '../../components/TxForm.jsx';
-import { t } from '../../i18n/index.js';
+import { t, tn } from '../../i18n/index.js';
 import { KIND_LABELS, localToday, timeLabel } from './common.jsx';
 
 const r2 = (v) => Math.round(v * 100) / 100;
 
 /**
- * `invoiceId`: edit that one. Otherwise a new one, for `clientId`, with `select` = { appointment_ids, package_ids }
+ * `invoiceId`: edit that one. Otherwise a new one, for `clientId`, with `select` = { appointment_ids, package_ids, history_ids }
  * ticked (all of the patient's unbilled items when `select` is 'all').
  */
 export default function InvoiceForm({ invoiceId, clientId, select, onClose, onSaved }) {
@@ -23,7 +23,7 @@ export default function InvoiceForm({ invoiceId, clientId, select, onClose, onSa
   const { data: clients } = useApi('/clients');
   const [f, setF] = useState(invoiceId ? null : {
     kind: 'invoice', number: '', date: localToday(), client_id: clientId || '', amount: '', description: '',
-    paid: true, paid_date: localToday(), payment_method: 'Cash', appointment_ids: [], package_ids: [],
+    paid: true, paid_date: localToday(), payment_method: 'Cash', appointment_ids: [], package_ids: [], history_ids: [],
   });
   const [amountTyped, setAmountTyped] = useState(!!invoiceId);
   const [error, setError] = useState(null);
@@ -40,22 +40,25 @@ export default function InvoiceForm({ invoiceId, clientId, select, onClose, onSa
   useEffect(() => {
     if (!billable || invoiceId || !select) return;
     const pick = select === 'all'
-      ? { appointment_ids: billable.appointments.map((a) => a.id), package_ids: billable.packages.map((p) => p.id) }
-      : { appointment_ids: select.appointment_ids || [], package_ids: select.package_ids || [] };
+      ? { appointment_ids: billable.appointments.map((a) => a.id), package_ids: billable.packages.map((p) => p.id), history_ids: billable.history.map((h) => h.id) }
+      : { appointment_ids: select.appointment_ids || [], package_ids: select.package_ids || [], history_ids: select.history_ids || [] };
     setF((x) => ({ ...x, ...pick }));
   }, [billable]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!f) return null;
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
   const items = billable ? [
+    // The history from before the app, owed until billed: each entry whole.
+    ...billable.history.map((h) => ({ key: `h${h.id}`, list: 'history_ids', id: h.id, amount: h.amount,
+      label: [t('Before the app'), h.service_name, h.sessions != null ? tn(h.sessions, '{n} session', '{n} sessions') : `${number(h.hours)} h`].filter(Boolean).join(' · ') })),
     ...billable.packages.map((p) => ({ key: `p${p.id}`, list: 'package_ids', id: p.id, label: t('{name} (package, {date})', { name: p.name, date: date(p.date) }) + (p.travel_total > 0 ? ` · ${t('with travel')}` : ''), amount: p.amount ?? p.price })),
     ...billable.appointments.map((a) => ({ key: `a${a.id}`, list: 'appointment_ids', id: a.id,
       label: `${date(a.date)}${a.start_time ? ` ${timeLabel(a)}` : ''}${a.type_name ? ` · ${a.type_name}` : ''}${a.travel_fee > 0 ? ` · ${t(a.package_id ? 'travel' : 'with travel')}` : ''}`, amount: a.amount ?? a.price })),
   ] : [];
-  const ticked = (it) => f[it.list].includes(it.id);
+  const ticked = (it) => (f[it.list] || []).includes(it.id);
   const itemsTotal = r2(items.filter(ticked).reduce((s, it) => s + it.amount, 0));
   const amount = amountTyped ? f.amount : (itemsTotal || f.amount);
-  const toggle = (it) => setF({ ...f, [it.list]: ticked(it) ? f[it.list].filter((x) => x !== it.id) : [...f[it.list], it.id] });
+  const toggle = (it) => setF({ ...f, [it.list]: ticked(it) ? f[it.list].filter((x) => x !== it.id) : [...(f[it.list] || []), it.id] });
 
   const save = async () => {
     setSaving(true);
@@ -83,7 +86,7 @@ export default function InvoiceForm({ invoiceId, clientId, select, onClose, onSa
         <label className="field">{t('Number')}<input value={f.number || ''} onChange={set('number')} placeholder={t('e.g. KA-0001')} /></label>
         <label className="field">{t('Date')}<input type="date" value={f.date} onChange={set('date')} required /></label>
         <label className="field full">{t(Term('person'))}
-          <Select value={f.client_id ? String(f.client_id) : ''} onChange={(e) => setF({ ...f, client_id: e.target.value, appointment_ids: [], package_ids: [] })}>
+          <Select value={f.client_id ? String(f.client_id) : ''} onChange={(e) => setF({ ...f, client_id: e.target.value, appointment_ids: [], package_ids: [], history_ids: [] })}>
             <option value="">{t('— none —')}</option>
             {clients?.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
           </Select>
