@@ -8,6 +8,7 @@ import Modal from '../../components/Modal.jsx';
 import Select from '../../components/Select.jsx';
 import { IconDownload } from '../../components/Icons.jsx';
 import { dateLocale, t, tn } from '../../i18n/index.js';
+import { money0 } from '../../format.js';
 import { addDays, iso, localToday } from './common.jsx';
 
 /** 750 -> "12 h 30 min" */
@@ -29,8 +30,8 @@ const PRESETS = [['month', 'This month'], ['last', 'Last month'], ['year', 'This
 function group(cells, key) {
   const m = new Map();
   for (const c of cells) {
-    const g = m.get(c[key] ?? '') ?? m.set(c[key] ?? '', { name: c[key], sessions: 0, minutes: 0, no_time: 0 }).get(c[key] ?? '');
-    g.sessions += c.sessions; g.minutes += c.minutes; g.no_time += c.no_time;
+    const g = m.get(c[key] ?? '') ?? m.set(c[key] ?? '', { name: c[key], sessions: 0, minutes: 0, no_time: 0, value: 0 }).get(c[key] ?? '');
+    g.sessions += c.sessions; g.minutes += c.minutes; g.no_time += c.no_time; g.value = Math.round((g.value + c.value) * 100) / 100;
   }
   return [...m.values()].sort((a, b) => b.minutes - a.minutes || b.sessions - a.sessions);
 }
@@ -45,7 +46,7 @@ export default function Statistics() {
   const { data, loading } = useApi(`/practice/stats${qs({ from, to, scheduled: scheduled ? 1 : '' })}`);
   const cells = data?.cells || [];
   const entities = group(cells, 'entity'), services = group(cells, 'service');
-  const total = group(cells, 'none')[0] || { sessions: 0, minutes: 0, no_time: 0 };
+  const total = group(cells, 'none')[0] || { sessions: 0, minutes: 0, no_time: 0, value: 0 };
   const setDate = (i) => (e) => { if (!e.target.value) return; const c = [from, to]; c[i] = e.target.value; setCustom(c); setPeriod('custom'); };
   const noEntity = t('No legal entity'), noService = t(`No ${term('sport')}`);
 
@@ -69,6 +70,7 @@ export default function Statistics() {
         <Kpi label={t(scheduled ? 'Hours (done and scheduled)' : 'Hours worked')} value={hours(total.minutes)} hero
           sub={new Date(`${from}T12:00:00`).toLocaleDateString(dateLocale(), { day: 'numeric', month: 'short' }) + ' – ' + new Date(`${to}T12:00:00`).toLocaleDateString(dateLocale(), { day: 'numeric', month: 'short', year: 'numeric' })} />
         <Kpi label={t(Term('events'))} value={total.sessions} />
+        <Kpi label={t('Value')} value={money0(total.value)} sub={t(`what the ${term('events')} are worth: their price, or their share of the package`)} />
         {total.no_time > 0 && <Kpi label={t('Without a duration')} value={total.no_time} sub={t(`not counted in the hours: give them an end time, or the ${term('sport')} a duration`)} />}
       </div>
       {!cells.length ? <div className="card empty">{t(`No ${term('events')} done in this period.`)}</div> : <>
@@ -78,7 +80,7 @@ export default function Statistics() {
         </div>
         <div className="card">
           <div className="card-pad" style={{ paddingBottom: 0 }}><div className="card-head"><div><h2>{t(`Legal entity × ${term('sport')}`)}</h2>
-            <p>{t(`Hours, and the number of ${term('events')} under them`)}</p></div></div></div>
+            <p>{t(`Hours, and the number of ${term('events')} and their value under them`)}</p></div></div></div>
           <div className="table-wrap">
             <table className="stats-matrix">
               <thead><tr><th />{services.map((s) => <th key={s.name ?? ''} className="r">{s.name ?? noService}</th>)}<th className="r">{t('Total')}</th></tr></thead>
@@ -88,14 +90,14 @@ export default function Statistics() {
                     <th>{e.name ?? <span className="muted">{noEntity}</span>}</th>
                     {services.map((s) => {
                       const c = cells.find((x) => (x.entity ?? '') === (e.name ?? '') && (x.service ?? '') === (s.name ?? ''));
-                      return <td key={s.name ?? ''} className="r">{c ? <><strong>{hours(c.minutes)}</strong><div className="row-sub">{c.sessions}</div></> : <span className="muted">—</span>}</td>;
+                      return <td key={s.name ?? ''} className="r">{c ? <><strong>{hours(c.minutes)}</strong><div className="row-sub">{c.sessions} · {money0(c.value)}</div></> : <span className="muted">—</span>}</td>;
                     })}
-                    <td className="r"><strong>{hours(e.minutes)}</strong><div className="row-sub">{e.sessions}</div></td>
+                    <td className="r"><strong>{hours(e.minutes)}</strong><div className="row-sub">{e.sessions} · {money0(e.value)}</div></td>
                   </tr>
                 ))}
               </tbody>
-              <tfoot><tr><th>{t('Total')}</th>{services.map((s) => <td key={s.name ?? ''} className="r"><strong>{hours(s.minutes)}</strong><div className="row-sub">{s.sessions}</div></td>)}
-                <td className="r"><strong>{hours(total.minutes)}</strong><div className="row-sub">{total.sessions}</div></td></tr></tfoot>
+              <tfoot><tr><th>{t('Total')}</th>{services.map((s) => <td key={s.name ?? ''} className="r"><strong>{hours(s.minutes)}</strong><div className="row-sub">{s.sessions} · {money0(s.value)}</div></td>)}
+                <td className="r"><strong>{hours(total.minutes)}</strong><div className="row-sub">{total.sessions} · {money0(total.value)}</div></td></tr></tfoot>
             </table>
           </div>
         </div>
@@ -117,7 +119,7 @@ function Breakdown({ title, rows, empty, total }) {
               <strong>{hours(r.minutes)}</strong>
             </div>
             <div className="stat-bar"><i style={{ width: `${total ? (r.minutes / total) * 100 : 0}%` }} /></div>
-            <div className="row-sub">{tn(r.sessions, `{n} ${term('event')}`, `{n} ${term('events')}`)}
+            <div className="row-sub">{tn(r.sessions, `{n} ${term('event')}`, `{n} ${term('events')}`)} · {money0(r.value)}
               {total > 0 && ` · ${Math.round((r.minutes / total) * 100)}%`}</div>
           </div>
         ))}

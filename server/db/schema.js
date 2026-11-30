@@ -1024,6 +1024,16 @@ CREATE INDEX client_history_client ON client_history (client_id);
 }
 // Where an hours entry's sessions happened (a dated entry keeps a place on each day, in its dates JSON).
 if (!columns('client_history').includes('place')) db.exec('ALTER TABLE client_history ADD COLUMN place TEXT');
+// What an entry is worth (bani): price per session for a dated entry, per hour for an hours entry; and the month an
+// hours entry was done in ('YYYY-MM', so it counts in Statistics and on the dashboard). Entries made before prices
+// were asked for get their service's price at the time of the change (per hour: price × 60 ÷ its duration).
+if (!columns('client_history').includes('price')) {
+  db.exec(`ALTER TABLE client_history ADD COLUMN price INTEGER NOT NULL DEFAULT 0 CHECK (price >= 0);
+    ALTER TABLE client_history ADD COLUMN month TEXT;
+    UPDATE client_history SET price = COALESCE((SELECT CASE WHEN client_history.dates IS NOT NULL THEN et.default_fee
+      ELSE CAST(ROUND(et.default_fee * 60.0 / COALESCE(NULLIF(et.duration, 0), 60)) AS INTEGER) END
+      FROM event_types et WHERE et.id = client_history.service_id), 0);`);
+}
 // The advance each person pays to hold their place (bani, 0 = none), part of the price; and which attendees paid it.
 if (!columns('events').includes('advance_fee')) db.exec('ALTER TABLE events ADD COLUMN advance_fee INTEGER NOT NULL DEFAULT 0');
 if (!columns('event_attendees').includes('advance_paid')) db.exec('ALTER TABLE event_attendees ADD COLUMN advance_paid INTEGER NOT NULL DEFAULT 0');

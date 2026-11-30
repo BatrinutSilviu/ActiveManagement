@@ -26,6 +26,8 @@ export default function Overview() {
   const [err, run] = useAction(reload);
   if (!o) return null;
   const thisMonth = o.year === today.slice(0, 4) ? o.months[Number(today.slice(5, 7)) - 1] : null;
+  // The history from before the app counts as money received: shown apart so it isn't mistaken for invoices.
+  const anyHistory = o.months.some((m) => m.history);
   const total = (k) => o.months.reduce((s, m) => s + m[k], 0);
   const status = (a, s) => {
     const cancel_reason = s === 'cancelled' ? window.prompt(t('Reason for cancelling (optional):')) : null;
@@ -52,7 +54,7 @@ export default function Overview() {
           <section className="stack">
             <div className="section-head"><h2>{MONTHS_LONG[thisMonth.month - 1]}</h2></div>
             <div className="grid grid-kpi">
-              <Kpi label={t('Received')} value={money0(thisMonth.income)} icon={IconArrowUp} tone="income" sub={t('paid invoices, receipts and other income')} />
+              <Kpi label={t('Received')} value={money0(thisMonth.income)} icon={IconArrowUp} tone="income" sub={thisMonth.history ? t('incl. {amount} from before the app', { amount: money0(thisMonth.history) }) : t('paid invoices, receipts and other income')} />
               <Kpi label={t('Expenses')} value={money0(thisMonth.expenses)} icon={IconArrowDown} tone="expense" />
               <Kpi label={t('Profit')} hero value={signedMoney(thisMonth.profit)} icon={IconTrend} tone="profit" />
               <Kpi label={t(`${Term('events')} done`)} value={thisMonth.sessions} icon={IconCalendar} />
@@ -139,11 +141,12 @@ export default function Overview() {
           </div>
           <div className="card table-wrap">
             <table>
-              <thead><tr><th>{t('Month')}</th><th className="r">{t(Term('events'))}</th><th className="r">{t('Received')}</th><th className="r">{t('Expenses')}</th><th className="r">{t('Profit')}</th></tr></thead>
+              <thead><tr><th>{t('Month')}</th><th className="r">{t(Term('events'))}</th><th className="r">{t('Received')}</th>{anyHistory && <th className="r">{t('of it before the app')}</th>}<th className="r">{t('Expenses')}</th><th className="r">{t('Profit')}</th></tr></thead>
               <tbody>
                 {o.months.filter((m) => m.income || m.expenses || m.sessions).map((m) => (
                   <tr key={m.month}>
                     <td>{MONTHS_LONG[m.month - 1]}</td><td className="r">{m.sessions}</td><td className="r">{money0(m.income)}</td>
+                    {anyHistory && <td className="r">{m.history ? money0(m.history) : <span className="muted">—</span>}</td>}
                     <td className="r">{money0(m.expenses)}</td><td className={`r ${m.profit < 0 ? 'neg' : 'pos'}`}>{signedMoney(m.profit)}</td>
                   </tr>
                 ))}

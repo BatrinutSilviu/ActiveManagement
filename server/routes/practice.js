@@ -260,6 +260,9 @@ function readHistory(body) {
   const service = body.service_id ? Number(body.service_id) : null;
   need(service, 'Choose the service');
   need(db.prepare('SELECT 1 FROM event_types WHERE id = ?').get(service), 'Unknown service');
+  // What it's worth: per session for dated entries, per hour for hours entries (0 = free).
+  need(body.price !== '' && body.price != null, 'Write the price');
+  const price = money(body.price, 'The price');
   if (body.kind === 'dates') {
     const days = new Map();
     for (const d of Array.isArray(body.dates) ? body.dates : []) {
@@ -271,11 +274,13 @@ function readHistory(body) {
     }
     need(days.size, 'Add at least one date');
     need(days.size <= 1000, 'Too many dates');
-    return [service, null, JSON.stringify([...days.values()].sort((a, b) => a.date.localeCompare(b.date))), null];
+    return [service, null, JSON.stringify([...days.values()].sort((a, b) => a.date.localeCompare(b.date))), null, price, null];
   }
   const hours = Math.round(Number(String(body.hours ?? '').replace(',', '.')) * 100) / 100;
   need(Number.isFinite(hours) && hours > 0 && hours <= 100000, 'The hours have to be a number above 0');
-  return [service, hours, null, text(body.place, 300)];
+  const month = text(body.month, 7); // when the hours were done, so they count in that month
+  need(!month || /^\d{4}-(0[1-9]|1[0-2])$/.test(month), 'The month isn’t valid');
+  return [service, hours, null, text(body.place, 300), price, month];
 }
 
 /** Addresses offered for where a history session happened: the practice's locations, the saved places (Trips) and
@@ -288,10 +293,30 @@ function placeSuggestions(client) {
   return all.filter((p) => p.address && !seen.has(p.address) && seen.add(p.address));
 }
 
-/** A patient's history from before the app, oldest entry first; duration = the service's, in minutes (for dated entries). */
-export const loadHistory = (clientId) => db.prepare(`SELECT h.id, h.service_id, h.hours, h.dates, h.place, et.name AS service_name, et.duration
-  FROM client_history h LEFT JOIN event_types et ON et.id = h.service_id WHERE h.client_id = ? ORDER BY h.id`).all(clientId)
-  .map((h) => ({ ...h, kind: h.dates ? 'dates' : 'hours', dates: h.dates ? JSON.parse(h.dates).map(historyDay) : [] }));
+/** A patient's history from before the app, oldest entry first; duration = the service's, in minutes (for dated entries);
+ *  price: per session or per hour, value: what the entry is worth (both RON). */
+export const loadHistory = (clientId) => db.prepare(`SELECT h.id, h.service_id, h.hours, h.dates, h.place, h.price, h.month,
+  et.name AS service_name, et.duration FROM client_history h LEFT JOIN event_types et ON et.id = h.service_id WHERE h.client_id = ? ORDER BY h.id`)
+  .all(clientId).map((h) => {
+    const dates = h.dates ? JSON.parse(h.dates).map(historyDay) : [];
+    return { ...h, kind: h.dates ? 'dates' : 'hours', dates, price: toRon(h.price), value: toRon(historyValue(h, dates.length)) };
+  });
+// What an entry is worth (bani): its price × its sessions, or × its hours.
+const historyValue = (h, sessions) => (h.dates ? h.price * sessions : Math.round(h.price * h.hours));
+
+/**
+ * The history from before the app placed in time, for Statistics and the dashboard: each dated day ({ date, sessions: 1,
+ * minutes: its own or the service's usual, value: the entry's price }) and each hours entry with a month ({ month,
+ * sessions: 0, minutes: hours × 60, value: price × hours }); value in bani. Hours entries with no month are left out.
+ */
+function historyUnits() {
+  return db.prepare(`SELECT h.dates, h.hours, h.price, h.month, c.entity, et.name AS service, et.duration FROM client_history h
+    JOIN clients c ON c.id = h.client_id LEFT JOIN event_types et ON et.id = h.service_id`).all().flatMap((h) => {
+    const base = { entity: h.entity, service: h.service };
+    if (!h.dates) return h.month ? [{ ...base, month: h.month, sessions: 0, minutes: Math.round(h.hours * 60), value: historyValue(h) }] : [];
+    return JSON.parse(h.dates).map(historyDay).map((d) => ({ ...base, date: d.date, sessions: 1, minutes: d.minutes || h.duration || null, value: h.price }));
+  });
+}
 // A dated entry's day: { date, minutes, place } (entries made before durations were asked for keep just the date).
 const historyDay = (d) => (typeof d === 'string' ? { date: d, minutes: null, place: null } : { place: null, ...d });
 
@@ -304,7 +329,7 @@ function oneEntryPerService(clientId, serviceId, exceptId = 0) {
 router.post('/clients/:id/history', (req, res) => {
   getClient(idParam(req));
   oneEntryPerService(idParam(req), Number(req.body.service_id));
-  const { lastInsertRowid } = db.prepare('INSERT INTO client_history (client_id, service_id, hours, dates, place) VALUES (?, ?, ?, ?, ?)')
+  const { lastInsertRowid } = db.prepare('INSERT INTO client_history (client_id, service_id, hours, dates, place, price, month) VALUES (?, ?, ?, ?, ?, ?, ?)')
     .run(idParam(req), ...readHistory(req.body));
   res.json({ id: Number(lastInsertRowid) });
 });
@@ -313,7 +338,7 @@ router.put('/client-history/:id', (req, res) => {
   const row = db.prepare('SELECT client_id FROM client_history WHERE id = ?').get(idParam(req));
   if (!row) throw httpError(404, 'This entry no longer exists');
   oneEntryPerService(row.client_id, Number(req.body.service_id), idParam(req));
-  const r = db.prepare('UPDATE client_history SET service_id = ?, hours = ?, dates = ?, place = ? WHERE id = ?').run(...readHistory(req.body), idParam(req));
+  const r = db.prepare('UPDATE client_history SET service_id = ?, hours = ?, dates = ?, place = ?, price = ?, month = ? WHERE id = ?').run(...readHistory(req.body), idParam(req));
   if (!r.changes) throw httpError(404, 'This entry no longer exists');
   res.json({ ok: true });
 });
@@ -860,23 +885,45 @@ router.delete('/invoices/:id', (req, res) => {
 
 // Time worked between two dates, by the patients' legal entity and by service (and both together). A session's time is
 // from its start to its end, else its service's duration; sessions with neither are counted apart (no_time). Done
-// sessions only, or also the scheduled ones (?scheduled=1: planned time).
+// sessions only, or also the scheduled ones (?scheduled=1: planned time). With what they're worth (value, RON): a
+// session its price and travel fee; one in a package its share of the package (price ÷ sessions, rounded to the ban)
+// and the package's travel fee per session. The history from before the app counts too: its dated days in the period,
+// and the hours entries by the share of their month's days in it (hours, no sessions).
 const minutesOf = (hm) => { const [h, m] = hm.split(':').map(Number); return h * 60 + m; };
+// The part (0–1) of month 'YYYY-MM' whose days fall between from and to (both included).
+const dayNumber = (d) => Date.UTC(Number(d.slice(0, 4)), Number(d.slice(5, 7)) - 1, Number(d.slice(8, 10))) / 86400000;
+function monthShare(month, from, to) {
+  const first = `${month}-01`;
+  const days = new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0)).getUTCDate();
+  const last = `${month}-${String(days).padStart(2, '0')}`;
+  const start = from > first ? from : first, end = to < last ? to : last;
+  return start > end ? 0 : (dayNumber(end) - dayNumber(start) + 1) / days;
+}
 router.get('/practice/stats', (req, res) => {
   need(isDate(req.query.from) && isDate(req.query.to), 'A valid date is required');
   const statuses = req.query.scheduled === '1' ? ['done', 'scheduled'] : ['done'];
-  const rows = db.prepare(`SELECT a.start_time, a.end_time, a.therapist, c.entity, et.name AS service, et.duration
+  const { from, to } = req.query;
+  const rows = db.prepare(`SELECT a.start_time, a.end_time, a.therapist, c.entity, et.name AS service, et.duration,
+    a.price + a.travel_fee + COALESCE(CAST(ROUND(p.price * 1.0 / p.sessions) AS INTEGER) + p.travel_fee, 0) AS value
     FROM appointments a JOIN clients c ON c.id = a.client_id LEFT JOIN event_types et ON et.id = a.type_id
-    WHERE a.date BETWEEN ? AND ? AND a.status IN (${statuses.map(() => '?').join(', ')})`).all(req.query.from, req.query.to, ...statuses);
-  const cells = new Map(); // "entity\tservice" -> { entity, service, sessions, minutes, no_time }
-  for (const r of rows) {
+    LEFT JOIN packages p ON p.id = a.package_id
+    WHERE a.date BETWEEN ? AND ? AND a.status IN (${statuses.map(() => '?').join(', ')})`).all(from, to, ...statuses);
+  const cells = new Map(); // "entity\tservice" -> { entity, service, sessions, minutes, no_time, value (bani) }
+  const add = (r, sessions, min) => {
     const k = `${r.entity ?? ''}\t${r.service ?? ''}`;
-    const c = cells.get(k) ?? cells.set(k, { entity: r.entity, service: r.service, sessions: 0, minutes: 0, no_time: 0 }).get(k);
-    const min = r.start_time && r.end_time ? minutesOf(r.end_time) - minutesOf(r.start_time) : r.duration || null;
-    c.sessions += 1;
+    const c = cells.get(k) ?? cells.set(k, { entity: r.entity, service: r.service, sessions: 0, minutes: 0, no_time: 0, value: 0 }).get(k);
+    c.sessions += sessions;
+    c.value += r.value;
     if (min > 0) c.minutes += min; else c.no_time += 1;
+  };
+  for (const r of rows) add(r, 1, r.start_time && r.end_time ? minutesOf(r.end_time) - minutesOf(r.start_time) : r.duration || null);
+  for (const u of historyUnits()) {
+    if (u.date) { if (u.date >= from && u.date <= to) add(u, u.sessions, u.minutes); continue; }
+    // An hours entry counts for the share of its month's days inside the period (all of it for whole months).
+    const share = monthShare(u.month, from, to);
+    if (share) add({ ...u, value: Math.round(u.value * share) }, 0, Math.round(u.minutes * share));
   }
-  res.json({ from: req.query.from, to: req.query.to, cells: [...cells.values()] });
+  res.json({ from, to, cells: [...cells.values()].map((c) => ({ ...c, value: toRon(c.value) })) });
 });
 
 // Names the patients and sessions use, to spot ones no longer in the business's lists (Settings → Services).
@@ -895,21 +942,35 @@ router.get('/practice/names-in-use', (req, res) => {
 router.get('/practice/overview', (req, res) => {
   const day = dayParam(req);
   const year = /^\d{4}$/.test(req.query.year || '') ? req.query.year : day.slice(0, 4);
-  const months = Array.from({ length: 12 }, (_, i) => ({ month: i + 1, income: 0, expenses: 0, profit: 0, sessions: 0 }));
+  // history: what the history from before the app is worth in the month (counted in income, profit and sessions too).
+  const months = Array.from({ length: 12 }, (_, i) => ({ month: i + 1, income: 0, expenses: 0, profit: 0, sessions: 0, history: 0 }));
   for (const t of db.prepare(`SELECT kind, CAST(strftime('%m', date) AS INTEGER) AS m, SUM(amount) AS s FROM transactions
     WHERE strftime('%Y', date) = ? GROUP BY kind, m`).all(year)) {
     months[t.m - 1][t.kind === 'income' ? 'income' : 'expenses'] += toRon(t.s);
   }
   for (const a of db.prepare(`SELECT CAST(strftime('%m', date) AS INTEGER) AS m, COUNT(*) AS n FROM appointments
     WHERE status = 'done' AND strftime('%Y', date) = ? GROUP BY m`).all(year)) months[a.m - 1].sessions = a.n;
-  for (const m of months) m.profit = Math.round((m.income - m.expenses) * 100) / 100;
+  const units = historyUnits();
+  const historyBani = Array(12).fill(0);
+  for (const u of units) {
+    const ym = u.date ?? u.month;
+    if (ym.slice(0, 4) !== year) continue;
+    const i = Number(ym.slice(5, 7)) - 1;
+    historyBani[i] += u.value;
+    months[i].sessions += u.sessions;
+  }
+  for (const [i, m] of months.entries()) {
+    m.history = toRon(historyBani[i]);
+    m.income = Math.round((m.income + m.history) * 100) / 100;
+    m.profit = Math.round((m.income - m.expenses) * 100) / 100;
+  }
 
   const unbilledSessions = loadAppointments(`WHERE a.status = 'done' AND a.price + a.travel_fee > 0 AND a.invoice_id IS NULL`, [],
     'ORDER BY a.date');
   const unbilledPackages = loadPackages('WHERE p.price + p.travel_fee > 0 AND p.invoice_id IS NULL', []);
   const unpaid = loadInvoices('WHERE i.paid = 0', []).reverse(); // oldest first
-  const years = db.prepare(`SELECT DISTINCT strftime('%Y', date) AS y FROM transactions UNION SELECT DISTINCT strftime('%Y', date)
-    FROM appointments`).all().map((r) => r.y);
+  const years = [...db.prepare(`SELECT DISTINCT strftime('%Y', date) AS y FROM transactions UNION SELECT DISTINCT strftime('%Y', date)
+    FROM appointments`).all().map((r) => r.y), ...units.map((u) => (u.date ?? u.month).slice(0, 4))];
   res.json({
     year, months,
     years: [...new Set([...years, day.slice(0, 4)])].sort().reverse(),

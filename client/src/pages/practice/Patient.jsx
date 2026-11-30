@@ -4,7 +4,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api, download, qs } from '../../api.js';
 import { useAction, useApi, usePermissions } from '../../hooks.js';
 import { useBusiness } from '../../business.js';
-import { date, money0, number } from '../../format.js';
+import { date, money, money0, monthName, number } from '../../format.js';
 import { t, tn } from '../../i18n/index.js';
 import Modal, { confirmDelete } from '../../components/Modal.jsx';
 import Select from '../../components/Select.jsx';
@@ -196,7 +196,19 @@ export function History({ c, reload }) {
   // the date being added (its place stays for the next one), or for an hours entry, where its hours happened.
   const [f, setF] = useState(null);
   const [err, run] = useAction(reload);
-  const usual = (serviceId) => types?.find((ty) => String(ty.id) === String(serviceId))?.duration || '';
+  const typeOf = (serviceId) => types?.find((ty) => String(ty.id) === String(serviceId));
+  const usual = (serviceId) => typeOf(serviceId)?.duration || '';
+  // The service's price today: per session for dates, per hour for hours (its price × 60 ÷ its duration).
+  const priceFor = (serviceId, kind) => {
+    const ty = typeOf(serviceId);
+    if (!ty) return '';
+    return kind === 'dates' ? ty.default_fee : Math.round(ty.default_fee * 60 / (ty.duration || 60) * 100) / 100;
+  };
+  // A price still at the service's price follows the service; one typed in stays, unless the kind changes (per session
+  // and per hour are different prices).
+  const withPrice = (x, next) => ({ ...x, ...next,
+    price: x.price === '' || x.price === priceFor(x.service_id, x.kind) || (next.kind && next.kind !== x.kind)
+      ? priceFor(next.service_id ?? x.service_id, next.kind ?? x.kind) : x.price });
   const withDay = (x) => (x.day && !x.dates.some((d) => d.date === x.day)
     ? { ...x, dates: [...x.dates, { date: x.day, minutes: x.mins === '' ? null : Number(x.mins), place: x.place || null }].sort((p, q) => p.date.localeCompare(q.date)), day: '' }
     : x);
@@ -221,13 +233,13 @@ export function History({ c, reload }) {
   const editor = f && (
     <form onSubmit={save} style={{ display: 'grid', gap: 8, padding: '6px 0' }}>
       <div className="segmented" style={{ justifySelf: 'start' }}>
-        <button type="button" className={f.kind === 'hours' ? 'on' : ''} onClick={() => setF({ ...f, kind: 'hours' })}>{t('Hours spent')}</button>
-        <button type="button" className={f.kind === 'dates' ? 'on' : ''} onClick={() => setF({ ...f, kind: 'dates' })}>{t('Dates done')}</button>
+        <button type="button" className={f.kind === 'hours' ? 'on' : ''} onClick={() => setF(withPrice(f, { kind: 'hours' }))}>{t('Hours spent')}</button>
+        <button type="button" className={f.kind === 'dates' ? 'on' : ''} onClick={() => setF(withPrice(f, { kind: 'dates' }))}>{t('Dates done')}</button>
       </div>
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
         <Select value={f.service_id ? String(f.service_id) : ''} required style={{ flex: '1 1 160px' }}
           // The usual duration of the service fills the duration of the next date (when it hasn't been typed).
-          onChange={(e) => setF({ ...f, service_id: e.target.value, mins: f.mins === '' || f.mins === usual(f.service_id) ? usual(e.target.value) : f.mins })}>
+          onChange={(e) => setF(withPrice(f, { service_id: e.target.value, mins: f.mins === '' || f.mins === usual(f.service_id) ? usual(e.target.value) : f.mins }))}>
           <option value="">{t('— choose —')}</option>
           {/* Each service once: the ones already in the history (other than this entry's) aren't offered. */}
           {types?.filter((ty) => !c.history.some((h) => h.service_id === ty.id && h.id !== f.id))
@@ -237,6 +249,12 @@ export function History({ c, reload }) {
           <input type="number" min="0.25" step="0.25" inputMode="decimal" value={f.hours ?? ''} onChange={(e) => setF({ ...f, hours: e.target.value })}
             required placeholder={t('Hours')} aria-label={t('Hours')} style={{ width: 100 }} />
         )}
+        <input type="number" min="0" step="0.01" inputMode="decimal" value={f.price ?? ''} onChange={(e) => setF({ ...f, price: e.target.value === '' ? '' : Number(e.target.value) })}
+          required placeholder={t('Price')} aria-label={t(f.kind === 'dates' ? 'Price per session' : 'Price per hour')} style={{ width: 100 }} />
+        <span className="muted">{t(f.kind === 'dates' ? 'RON / session' : 'RON / hour')}</span>
+        {f.kind === 'hours' && <input type="month" value={f.month || ''} onChange={(e) => setF({ ...f, month: e.target.value })}
+          aria-label={t('Month done')} title={t('Month done')} placeholder="2025-06" style={{ width: 170 }} />}
+        {f.kind === 'hours' && !f.month && <span className="hint">{t('Without a month, it counts only here, not in Statistics or the dashboard')}</span>}
         {f.kind === 'hours' && placeInput(f.place, (v) => setF({ ...f, place: v }), t('Place'), { flex: '1 1 200px' })}
       </div>
       {f.kind === 'dates' && (
@@ -279,14 +297,20 @@ export function History({ c, reload }) {
   );
   const anyEstimate = c.history.some(estimated);
   const summary = [total > 0 && t(anyEstimate ? '≈ {h} h in all' : '{h} h in all', { h: number(Math.round(total * 100) / 100) }),
-    sessions > 0 && tn(sessions, '{n} dated session', '{n} dated sessions')].filter(Boolean).join(' · ');
+    sessions > 0 && tn(sessions, '{n} dated session', '{n} dated sessions'),
+    // Prices aren't sent to the parent page (it reuses this list): no money there.
+    c.history.length > 0 && c.history[0].value != null && money(c.history.reduce((a, h) => a + h.value, 0))].filter(Boolean).join(' · ');
   return (
     <div className="card card-pad">
       <div className="card-head">
         <div><h2>{t('Before the app')}</h2><p>{c.history.length ? summary : t('Hours done before using this app')}</p></div>
-        {canEdit && !f && <button className="btn btn-sm" onClick={() => setF({ kind: 'hours', service_id: '', hours: '', place: '', dates: [], day: '', mins: '' })}><IconPlus width="14" />{t('Entry')}</button>}
+        {canEdit && !f && <button className="btn btn-sm" onClick={() => setF({ kind: 'hours', service_id: '', hours: '', place: '', price: '', month: '', dates: [], day: '', mins: '' })}><IconPlus width="14" />{t('Entry')}</button>}
       </div>
       {err && <div className="error-box" style={{ marginBottom: 10 }}>{err}</div>}
+      {/* Sessions a package says were done before it was entered here are paid with the package: entered here too, they'd count twice. */}
+      {canEdit && (c.packages || []).filter((p) => p.before > 0).map((p) => (
+        <p key={p.id} className="hint" style={{ marginTop: 0 }}>{t(`The package “{name}” already includes {n} ${term('events')} done before: don’t enter them here too, or give them the price 0.`, { name: p.name, n: p.before })}</p>
+      ))}
       {f && !f.id && editor}
       {c.history.length ? c.history.map((h) => (f?.id === h.id ? <div key={h.id}>{editor}</div> : (
         <div key={h.id} className="side-item" style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
@@ -295,14 +319,15 @@ export function History({ c, reload }) {
             {h.kind === 'dates' && <div className="muted" style={{ fontSize: 12.5 }}>
               {h.dates.map((d) => { const extra = [d.minutes && `${d.minutes} min`, d.place].filter(Boolean).join(', ');
                 return `${date(d.date)}${extra ? ` (${extra})` : ''}`; }).join('; ')}</div>}
-            {h.kind === 'hours' && h.place && <div className="muted" style={{ fontSize: 12.5 }}>{h.place}</div>}
+            {h.kind === 'hours' && (h.month || h.place) && <div className="muted" style={{ fontSize: 12.5 }}>{[h.month && monthName(h.month), h.place].filter(Boolean).join(' · ')}</div>}
+            {h.price != null && <div className="muted" style={{ fontSize: 12.5 }}>{t(h.kind === 'dates' ? '{price} / session' : '{price} / hour', { price: money(h.price) })}</div>}
           </div>
           <strong style={{ whiteSpace: 'nowrap' }}>{h.kind === 'dates'
             ? <>{tn(h.dates.length, '{n} session', '{n} sessions')}{minutes(h) ? <span className="muted" style={{ fontWeight: 400 }}> · {estimated(h) ? '≈ ' : ''}{hoursLabel(minutes(h))} h</span> : null}</>
-            : `${number(h.hours)} h`}</strong>
+            : `${number(h.hours)} h`}{h.value != null && <span style={{ fontWeight: 400 }}> · {money(h.value)}</span>}</strong>
           {canEdit && <span className="note-actions">
             <button className="icon-btn" aria-label={t('Edit')}
-              onClick={() => setF({ ...h, hours: h.hours ?? '', day: '', mins: h.duration || '', place: (h.kind === 'dates' ? h.dates.at(-1)?.place : h.place) || '' })}><IconEdit width="15" /></button>
+              onClick={() => setF({ ...h, hours: h.hours ?? '', day: '', mins: h.duration || '', place: (h.kind === 'dates' ? h.dates.at(-1)?.place : h.place) || '', month: h.month || '' })}><IconEdit width="15" /></button>
             <button className="icon-btn" aria-label={t('Delete')} onClick={() => confirmDelete(t('this entry')) && run(() => api.del(`/client-history/${h.id}`))}><IconTrash width="15" /></button>
           </span>}
         </div>
