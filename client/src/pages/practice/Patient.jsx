@@ -236,7 +236,7 @@ export function History({ c, reload }) {
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
             <input type="date" value={f.day} onChange={(e) => setF({ ...f, day: e.target.value })} aria-label={t('Date')} style={{ width: 170 }}
               onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); setF(withDay(f)); } }} />
-            <input type="number" min="1" max="1440" step="5" inputMode="numeric" value={f.mins} onChange={(e) => setF({ ...f, mins: e.target.value })}
+            <input type="number" min="1" max="1440" step="1" inputMode="numeric" value={f.mins} onChange={(e) => setF({ ...f, mins: e.target.value })}
               placeholder="—" aria-label={t('Duration (minutes)')} style={{ width: 80 }}
               onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); setF(withDay(f)); } }} />
             <span className="muted">min</span>
@@ -247,7 +247,7 @@ export function History({ c, reload }) {
               {f.dates.map((d, i) => (
                 <div key={d.date} style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                   <span style={{ width: 110 }}>{date(d.date)}</span>
-                  <input type="number" min="1" max="1440" step="5" inputMode="numeric" value={d.minutes ?? ''} style={{ width: 80 }}
+                  <input type="number" min="1" max="1440" step="1" inputMode="numeric" value={d.minutes ?? ''} style={{ width: 80 }}
                     placeholder={usual(f.service_id) ? String(usual(f.service_id)) : '—'} aria-label={t('Duration on {date} (minutes)', { date: date(d.date) })}
                     onChange={(e) => setF({ ...f, dates: f.dates.map((x, j) => (j === i ? { ...x, minutes: e.target.value === '' ? null : Number(e.target.value) } : x)) })} />
                   <span className="muted">min</span>
