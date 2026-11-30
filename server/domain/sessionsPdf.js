@@ -1,4 +1,5 @@
-// A patient's sessions done between two dates, and their history from before the app, as a PDF (patient page → PDF). Written with the DejaVu font bundled in
+// The practice's PDFs: a patient's sessions done between two dates with their history from before the app (patient page →
+// PDF), and the sessions each patient of a legal entity did in a period (Statistics → PDF). Written with the DejaVu font bundled in
 // server/assets/fonts (free licence), which has the Romanian letters the PDF's built-in fonts lack (ș, ț, ă…).
 import PDFDocument from 'pdfkit';
 import { fileURLToPath } from 'node:url';
@@ -13,6 +14,8 @@ const WORDS = {
     total: 'Total', sessions: (n) => `${n} ${n === 1 ? 'session' : 'sessions'}`, none: 'No sessions done in this period.',
     noTime: (n) => `${n} without a duration, not counted in the hours`, made: 'Made on', page: (i, n) => `Page ${i} of ${n}`,
     history: 'Before the app', inHours: 'no dates',
+    entityTitle: 'Sessions by legal entity', entity: 'Legal entity', count: 'Sessions', noService: 'No service',
+    grand: (p, n) => `Total: ${p} ${p === 1 ? 'patient' : 'patients'}, ${n} ${n === 1 ? 'session' : 'sessions'}`,
   },
   ro: {
     title: 'Ședințe efectuate', patient: 'Pacient', period: 'Perioada', date: 'Data', time: 'Ora', service: 'Serviciu',
@@ -20,6 +23,8 @@ const WORDS = {
     total: 'Total', sessions: (n) => `${n} ${n === 1 ? 'ședință' : 'ședințe'}`, none: 'Nicio ședință efectuată în această perioadă.',
     noTime: (n) => `${n} fără durată, necontorizate în ore`, made: 'Generat la', page: (i, n) => `Pagina ${i} din ${n}`,
     history: 'Înainte de aplicație', inHours: 'fără date',
+    entityTitle: 'Ședințe pe entitate juridică', entity: 'Entitate juridică', count: 'Ședințe', noService: 'Fără serviciu',
+    grand: (p, n) => `Total: ${p} ${p === 1 ? 'pacient' : 'pacienți'}, ${n} ${n === 1 ? 'ședință' : 'ședințe'}`,
   },
 };
 
@@ -28,36 +33,41 @@ const minutesOf = (hm) => { const [h, m] = hm.split(':').map(Number); return h *
 export const sessionMinutes = (a) => (a.start_time && a.end_time ? minutesOf(a.end_time) - minutesOf(a.start_time) : a.type_duration || null);
 const hours = (min) => { const h = Math.floor(min / 60), m = min % 60; return h && m ? `${h} h ${m} min` : h ? `${h} h` : `${m} min`; };
 
-/** Writes the PDF to `out` (a response). sessions: loadAppointments rows, oldest first; history: the patient's
- *  entries from before the app ({ kind: 'hours', service_name, hours } or { kind: 'dates', service_name, dates: [{ date, minutes }],
- *  duration }), shown in the same table, before the sessions. */
-export function writeSessionsPdf(out, { business, client, from, to, sessions, history = [] }) {
-  const w = WORDS[business?.language] || WORDS.en;
-  const locale = business?.locale || 'ro-RO';
-  const day = (s) => new Date(`${s}T12:00:00Z`).toLocaleDateString(locale, { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'UTC' });
-  const doc = new PDFDocument({ size: 'A4', margin: 40, bufferPages: true, info: { Title: `${w.title} — ${client.name}` } });
+const wordsOf = (business) => WORDS[business?.language] || WORDS.en;
+const formatDay = (business, s) => new Date(`${s}T12:00:00Z`).toLocaleDateString(business?.locale || 'ro-RO',
+  { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'UTC' });
+
+/** Starts an A4 PDF written to `out`: the business's name, the title and the `lines` under it ([label, value]). */
+function startPdf(out, business, title, lines) {
+  const w = wordsOf(business), locale = business?.locale || 'ro-RO';
+  const day = (d) => formatDay(business, d);
+  const doc = new PDFDocument({ size: 'A4', margin: 40, bufferPages: true, info: { Title: [title, lines[0]?.[1]].filter(Boolean).join(' — ') } });
   doc.registerFont('r', REGULAR).registerFont('b', BOLD);
   doc.pipe(out);
-
-  const left = doc.page.margins.left, width = doc.page.width - left - doc.page.margins.right;
   if (business?.name) doc.font('b').fontSize(10).fillColor('#666').text(business.name);
-  doc.moveDown(0.3).font('b').fontSize(18).fillColor('#000').text(w.title);
+  doc.moveDown(0.3).font('b').fontSize(18).fillColor('#000').text(title);
   doc.moveDown(0.4).fontSize(10);
-  doc.font('b').text(`${w.patient}: `, { continued: true }).font('r').text(client.name);
-  doc.font('b').text(`${w.period}: `, { continued: true }).font('r').text(`${day(from)} – ${day(to)}`);
+  for (const [label, value] of lines) doc.font('b').text(`${label}: `, { continued: true }).font('r').text(value);
   doc.moveDown(1);
+  const left = doc.page.margins.left, width = doc.page.width - left - doc.page.margins.right;
+  return { doc, w, locale, day, left, width };
+}
 
-  // Columns: date, time, service, therapist, place, duration.
-  const cols = [
-    { key: 'date', w: 64 }, { key: 'time', w: 66 }, { key: 'service', w: 120 }, { key: 'therapist', w: 100 },
-    { key: 'place', w: 0 }, { key: 'duration', w: 80, right: true },
-  ];
-  cols[4].w = width - cols.reduce((a, c) => a + c.w, 0);
+/** A table across the page: cols [{ label, w, right }], one col with w 0 taking the rest. Returns row(cells, { bold })
+ *  and header(); a row that doesn't fit goes on a new page, under the header again. */
+function table({ doc, left, width }, cols) {
+  const free = cols.find((c) => !c.w);
+  if (free) free.w = width - cols.reduce((a, c) => a + c.w, 0);
   const pad = 4;
-  const row = (cells, { bold = false, fill = null } = {}) => {
-    doc.font(bold ? 'b' : 'r').fontSize(9);
-    const h = Math.max(...cells.map((t, i) => doc.heightOfString(t || '', { width: cols[i].w - 2 * pad }))) + 2 * pad;
-    if (doc.y + h > doc.page.height - doc.page.margins.bottom - 20) { doc.addPage(); if (!fill) header(); doc.font(bold ? 'b' : 'r').fontSize(9); }
+  // carry: the first cell's text when the row starts a new page with it empty (whose rows these are, e.g. the patient's).
+  const row = (cells, { bold = false, fill = null, carry = null } = {}) => {
+    const height = () => { doc.font(bold ? 'b' : 'r').fontSize(9); return Math.max(...cells.map((t, i) => doc.heightOfString(t || '', { width: cols[i].w - 2 * pad }))) + 2 * pad; };
+    let h = height();
+    if (doc.y + h > doc.page.height - doc.page.margins.bottom - 20) {
+      doc.addPage(); if (!fill) header();
+      if (carry && !cells[0]) cells = [carry, ...cells.slice(1)];
+      h = height();
+    }
     const y = doc.y;
     if (fill) doc.rect(left, y, width, h).fill(fill).fillColor('#000');
     let x = left;
@@ -68,7 +78,37 @@ export function writeSessionsPdf(out, { business, client, from, to, sessions, hi
     doc.moveTo(left, y + h).lineTo(left + width, y + h).lineWidth(0.5).strokeColor('#ccc').stroke();
     doc.x = left; doc.y = y + h;
   };
-  const header = () => row(cols.map((c) => w[c.key]), { bold: true, fill: '#eee' });
+  const header = () => row(cols.map((c) => c.label), { bold: true, fill: '#eee' });
+  return { row, header };
+}
+
+/** Footer on every page (when it was made, and the page number), then ends the PDF. */
+function finishPdf({ doc, w, locale, left, width }) {
+  const made = `${w.made} ${new Date().toLocaleString(locale, { timeZone: 'Europe/Bucharest', dateStyle: 'short', timeStyle: 'short' })}`;
+  const range = doc.bufferedPageRange();
+  for (let i = 0; i < range.count; i++) {
+    doc.switchToPage(range.start + i);
+    const y = doc.page.height - doc.page.margins.bottom - 10;
+    const bottom = doc.page.margins.bottom; doc.page.margins.bottom = 0; // writing in the margin mustn't add a page
+    doc.font('r').fontSize(7).fillColor('#888');
+    doc.text(made, left, y, { width, lineBreak: false });
+    doc.text(w.page(i + 1, range.count), left, y, { width, align: 'right', lineBreak: false });
+    doc.page.margins.bottom = bottom;
+  }
+  doc.end();
+}
+
+/** Writes the PDF to `out` (a response). sessions: loadAppointments rows, oldest first; history: the patient's
+ *  entries from before the app ({ kind: 'hours', service_name, hours, place } or { kind: 'dates', service_name,
+ *  dates: [{ date, minutes, place }], duration }), shown in the same table, before the sessions. */
+export function writeSessionsPdf(out, { business, client, from, to, sessions, history = [] }) {
+  const w = wordsOf(business);
+  const pdf = startPdf(out, business, w.title, [[w.patient, client.name], [w.period, `${formatDay(business, from)} – ${formatDay(business, to)}`]]);
+  const { doc, day, left } = pdf;
+  const { row, header } = table(pdf, [
+    { label: w.date, w: 64 }, { label: w.time, w: 66 }, { label: w.service, w: 120 }, { label: w.therapist, w: 100 },
+    { label: w.place, w: 0 }, { label: w.duration, w: 80, right: true },
+  ]);
 
   // One table: the history from before the app first (hours entries, then each dated day, by date), then the
   // sessions done in the period. A history day's duration is the one entered for it, else the service's usual one.
@@ -98,18 +138,28 @@ export function writeSessionsPdf(out, { business, client, from, to, sessions, hi
     row([w.total, '', w.sessions(count), '', '', hours(total)], { bold: true });
     if (noTime) doc.moveDown(0.5).font('r').fontSize(8).fillColor('#666').text(w.noTime(noTime), left).fillColor('#000');
   }
+  finishPdf(pdf);
+}
 
-  // Footer on every page: when it was made, and the page number.
-  const made = `${w.made} ${new Date().toLocaleString(locale, { timeZone: 'Europe/Bucharest', dateStyle: 'short', timeStyle: 'short' })}`;
-  const range = doc.bufferedPageRange();
-  for (let i = 0; i < range.count; i++) {
-    doc.switchToPage(range.start + i);
-    const y = doc.page.height - doc.page.margins.bottom - 10;
-    const bottom = doc.page.margins.bottom; doc.page.margins.bottom = 0; // writing in the margin mustn't add a page
-    doc.font('r').fontSize(7).fillColor('#888');
-    doc.text(made, left, y, { width, lineBreak: false });
-    doc.text(w.page(i + 1, range.count), left, y, { width, align: 'right', lineBreak: false });
-    doc.page.margins.bottom = bottom;
+/** Writes the sessions each patient of a legal entity did in a period: patients [{ name, services: [{ service,
+ *  sessions }] }], in the order to print. Only names and counts: nothing else about the patients. */
+export function writeEntityPdf(out, { business, entity, from, to, patients }) {
+  const w = wordsOf(business);
+  const pdf = startPdf(out, business, w.entityTitle, [[w.entity, entity], [w.period, `${formatDay(business, from)} – ${formatDay(business, to)}`]]);
+  const { doc } = pdf;
+  const { row, header } = table(pdf, [{ label: w.patient, w: 0 }, { label: w.service, w: 200 }, { label: w.count, w: 70, right: true }]);
+  if (!patients.length) {
+    doc.font('r').fontSize(10).text(w.none);
+  } else {
+    header();
+    let all = 0;
+    for (const p of patients) {
+      p.services.forEach((s, i) => row([i ? '' : p.name, s.service || w.noService, String(s.sessions)], { carry: p.name }));
+      const n = p.services.reduce((a, s) => a + s.sessions, 0);
+      if (p.services.length > 1) row(['', w.total, String(n)], { bold: true, carry: p.name });
+      all += n;
+    }
+    row([w.grand(patients.length, all), '', ''], { bold: true, fill: '#eee' });
   }
-  doc.end();
+  finishPdf(pdf);
 }

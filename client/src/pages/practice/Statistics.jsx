@@ -1,9 +1,12 @@
 // Hours worked in a period: by the patients' legal entity, by service, and the two together.
 import { useState } from 'react';
-import { qs } from '../../api.js';
+import { download, qs } from '../../api.js';
 import { useApi, usePersistentState } from '../../hooks.js';
 import { useBusiness } from '../../business.js';
 import Kpi from '../../components/Kpi.jsx';
+import Modal from '../../components/Modal.jsx';
+import Select from '../../components/Select.jsx';
+import { IconDownload } from '../../components/Icons.jsx';
 import { dateLocale, t, tn } from '../../i18n/index.js';
 import { addDays, iso, localToday } from './common.jsx';
 
@@ -34,6 +37,7 @@ function group(cells, key) {
 
 export default function Statistics() {
   const { term, Term } = useBusiness();
+  const [pdf, setPdf] = useState(false);
   const [period, setPeriod] = usePersistentState('am-stats-period', 'month');
   const [custom, setCustom] = useState(() => preset('month'));
   const [scheduled, setScheduled] = usePersistentState('am-stats-scheduled', false);
@@ -49,7 +53,9 @@ export default function Statistics() {
     <div className={loading ? 'loading' : ''}>
       <div className="page-head">
         <div><h1>{t('Statistics')}</h1><p>{t(`Hours worked, by legal entity and by ${term('sport')}. A ${term('event')}’s time runs from its start to its end, else its ${term('sport')}’s duration.`)}</p></div>
+        <button className="btn" onClick={() => setPdf(true)}><IconDownload width="15" />{t('PDF by legal entity')}</button>
       </div>
+      {pdf && <EntityPdf from={from} to={to} onClose={() => setPdf(false)} />}
       <div className="filters">
         <div className="segmented">
           {PRESETS.map(([k, label]) => <button key={k} className={period === k ? 'on' : ''} onClick={() => setPeriod(k)}>{t(label)}</button>)}
@@ -117,5 +123,45 @@ function Breakdown({ title, rows, empty, total }) {
         ))}
       </div>
     </section>
+  );
+}
+
+/** Downloads, for one legal entity, each of its patients with the number of sessions done per service in a period.
+ *  The entities offered: the business's, and any a patient still has (one no longer listed in Settings). */
+function EntityPdf({ from, to, onClose }) {
+  const { business, term } = useBusiness();
+  const { data: inUse } = useApi('/practice/names-in-use');
+  const entities = [...new Set([...(business?.entities || []), ...(inUse?.entities || [])])];
+  const [f, setF] = useState({ entity: '', from, to });
+  const entity = f.entity || (entities.length === 1 ? entities[0] : '');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState(null);
+  const submit = async () => {
+    setBusy(true); setErr(null);
+    try {
+      await download(`/practice/entity-sessions.pdf${qs({ ...f, entity })}`, 'entity.pdf');
+      onClose();
+    } catch (e) { setErr(e.message); } finally { setBusy(false); }
+  };
+  return (
+    <Modal title={t('PDF by legal entity')} onClose={onClose} onSubmit={submit}
+      footer={<>
+        <button type="button" className="btn" onClick={onClose}>{t('Cancel')}</button>
+        <button className="btn btn-primary" disabled={busy}><IconDownload width="15" />{t('Download')}</button>
+      </>}>
+      {err && <div className="error-box" style={{ marginBottom: 12 }}>{err}</div>}
+      <p className="hint" style={{ marginTop: 0 }}>{t(`Each patient of the legal entity, with the number of ${term('events')} done per ${term('sport')} (and the dated ones from before the app). The patients are the ones the entity has now.`)}</p>
+      <div className="form-grid">
+        <label className="field full">{t('Legal entity')}
+          <Select value={entity} onChange={(e) => setF({ ...f, entity: e.target.value })} required>
+            <option value="">{t('— choose —')}</option>
+            {entities.map((e) => <option key={e} value={e}>{e}</option>)}
+          </Select></label>
+        <label className="field">{t('From')}
+          <input type="date" value={f.from} max={f.to || undefined} onChange={(e) => setF({ ...f, from: e.target.value })} required /></label>
+        <label className="field">{t('To')}
+          <input type="date" value={f.to} min={f.from || undefined} onChange={(e) => setF({ ...f, to: e.target.value })} required /></label>
+      </div>
+    </Modal>
   );
 }

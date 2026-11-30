@@ -11,7 +11,7 @@ import express from 'express';
 import { db, tx } from '../db.js';
 import { toBani, toRon } from '../domain/money.js';
 import { featureOn, getBusiness } from '../domain/business.js';
-import { writeSessionsPdf } from '../domain/sessionsPdf.js';
+import { writeEntityPdf, writeSessionsPdf } from '../domain/sessionsPdf.js';
 import { httpError, idParam, isDate, need, today } from '../http.js';
 
 export const router = express.Router({ caseSensitive: true });
@@ -200,16 +200,57 @@ router.get('/clients/:id/sessions.pdf', (req, res) => sendSessionsPdf(res, idPar
 /** Sends a patient's sessions PDF; query: { from, to, history } (also for parents, routes/parent.js). */
 export function sendSessionsPdf(res, id, query) {
   const client = getClient(id);
-  const { from, to } = query;
-  need(isDate(from) && isDate(to), 'Choose the start and end dates');
-  need(from <= to, 'The start date is after the end date');
+  const { from, to } = pdfPeriod(query);
   const sessions = loadAppointments("WHERE a.client_id = ? AND a.status = 'done' AND a.date BETWEEN ? AND ?", [id, from, to]);
-  const file = `${client.name.normalize('NFD').replace(/[^\w -]/g, '').trim().replace(/\s+/g, '-') || 'patient'}-${from}-${to}.pdf`;
-  res.set({ 'Content-Type': 'application/pdf', 'Content-Disposition': `attachment; filename="${file}"`, 'Cache-Control': 'no-store' });
+  pdfHeaders(res, client.name, 'patient', from, to);
   // The history from before the app goes in too, unless left out (history=0).
   const history = query.history === '0' ? [] : loadHistory(id);
   writeSessionsPdf(res, { business: getBusiness(), client, from, to, sessions, history });
 }
+
+// A PDF's period: from and to, both included.
+function pdfPeriod({ from, to }) {
+  need(isDate(from) && isDate(to), 'Choose the start and end dates');
+  need(from <= to, 'The start date is after the end date');
+  return { from, to };
+}
+// Sends a PDF as a download named "<name>-<from>-<to>.pdf" (the name in plain letters, `fallback` when none is left).
+const pdfHeaders = (res, name, fallback, from, to) => res.set({
+  'Content-Type': 'application/pdf', 'Cache-Control': 'no-store',
+  'Content-Disposition': `attachment; filename="${name.normalize('NFD').replace(/[^\w -]/g, '').trim().replace(/\s+/g, '-') || fallback}-${from}-${to}.pdf"`,
+});
+
+// The sessions each patient of a legal entity did between two dates, by service, as a PDF to give to the entity
+// (Statistics → PDF): done sessions, and the dated days of their history from before the app in the period. The
+// patients are the entity's today (archived ones too).
+router.get('/practice/entity-sessions.pdf', (req, res) => {
+  const { from, to } = pdfPeriod(req.query);
+  const entity = text(req.query.entity, 80);
+  need(entity, 'Choose the legal entity');
+  readEntity(entity);
+  const patients = new Map(); // client id -> { name, services: Map(service name -> sessions) }
+  const add = (id, name, service, n) => {
+    const p = patients.get(id) ?? patients.set(id, { name, services: new Map() }).get(id);
+    p.services.set(service ?? '', (p.services.get(service ?? '') || 0) + n);
+  };
+  for (const r of db.prepare(`SELECT c.id, c.name, et.name AS service, COUNT(*) AS n FROM appointments a
+    JOIN clients c ON c.id = a.client_id LEFT JOIN event_types et ON et.id = a.type_id
+    WHERE c.entity = ? AND a.status = 'done' AND a.date BETWEEN ? AND ? GROUP BY c.id, a.type_id`).all(entity, from, to)) add(r.id, r.name, r.service, r.n);
+  for (const h of db.prepare(`SELECT c.id, c.name, et.name AS service, h.dates FROM client_history h
+    JOIN clients c ON c.id = h.client_id LEFT JOIN event_types et ON et.id = h.service_id
+    WHERE c.entity = ? AND h.dates IS NOT NULL`).all(entity)) {
+    const n = JSON.parse(h.dates).map(historyDay).filter((d) => d.date >= from && d.date <= to).length;
+    if (n) add(h.id, h.name, h.service, n);
+  }
+  const byName = (a, b) => a.localeCompare(b, 'ro', { sensitivity: 'base' });
+  const list = [...patients.values()].sort((a, b) => byName(a.name, b.name)).map((p) => ({
+    name: p.name,
+    // "No service" (empty name) last.
+    services: [...p.services].sort(([a], [b]) => (!a - !b) || byName(a, b)).map(([service, sessions]) => ({ service: service || null, sessions })),
+  }));
+  pdfHeaders(res, entity, 'entity', from, to);
+  writeEntityPdf(res, { business: getBusiness(), entity, from, to, patients: list });
+});
 
 /* ------------------------------------------------------------------ history from before the app */
 

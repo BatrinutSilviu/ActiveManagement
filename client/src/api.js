@@ -26,3 +26,15 @@ export const qs = (params) => {
   const s = p.toString();
   return s ? `?${s}` : '';
 };
+
+/** Downloads a file from the API (e.g. a PDF) under the name the server gives it; throws the server's error. */
+export async function download(url, fallbackName) {
+  const res = await fetch(`/api${url}`, { credentials: 'same-origin' });
+  if (res.status === 401) window.dispatchEvent(new Event('am:signed-out'));
+  if (!res.ok) { const d = await res.json().catch(() => ({})); throw new Error(t(d.error, d.vars) || t('Request failed ({status})', { status: res.status })); }
+  const name = /filename="([^"]+)"/.exec(res.headers.get('Content-Disposition') || '')?.[1] || fallbackName;
+  const href = URL.createObjectURL(await res.blob());
+  const a = Object.assign(document.createElement('a'), { href, download: name });
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(href), 10000);
+}

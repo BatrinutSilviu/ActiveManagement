@@ -99,7 +99,7 @@ function Child({ id }) {
       )}
 
       {c.history.length > 0 && <History c={c} reload={() => {}} />}
-      {pdf && <SessionsPdf c={c} pdfUrl={`/api/parent/children/${c.id}/sessions.pdf`} onClose={() => setPdf(false)} />}
+      {pdf && <SessionsPdf c={c} pdfUrl={`/parent/children/${c.id}/sessions.pdf`} onClose={() => setPdf(false)} />}
     </div>
   );
 }

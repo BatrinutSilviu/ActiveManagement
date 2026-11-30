@@ -271,6 +271,9 @@ export default {
   'This service is already in the history: change its entry instead': 'Serviciul acesta este deja în istoric: modifică-i înregistrarea', 'A date isn’t valid': 'O dată nu este validă',
   'Include the history from before the app': 'Include istoricul de dinainte de aplicație',
   'PDF of the sessions done': 'PDF cu ședințele efectuate', 'Choose the start and end dates': 'Alege data de început și de sfârșit',
+  'PDF by legal entity': 'PDF pe entitate juridică', 'Choose the legal entity': 'Alege entitatea juridică',
+  'Each patient of the legal entity, with the number of sessions done per service (and the dated ones from before the app). The patients are the ones the entity has now.':
+    'Fiecare pacient al entității juridice, cu numărul de ședințe efectuate pe serviciu (și cele cu dată de dinainte de aplicație). Pacienții sunt cei pe care entitatea îi are acum.',
   'The start date is after the end date': 'Data de început e după data de sfârșit', Download: 'Descarcă',
   // Parent / tutor accounts
   Parent: 'Părinte', 'sees only their child’s page': 'vede doar pagina copilului său', 'Add a child': 'Adaugă un copil', '+ child…': '+ copil…',

@@ -1,7 +1,7 @@
 // One patient: contact details, what to keep in mind, dated notes, their history from before the app (hours or dates), their sessions, packages, invoices and receipts.
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { api } from '../../api.js';
+import { api, download, qs } from '../../api.js';
 import { useAction, useApi, usePermissions } from '../../hooks.js';
 import { useBusiness } from '../../business.js';
 import { date, money0, number } from '../../format.js';
@@ -405,27 +405,21 @@ function Invoices({ c, canEdit, run, onNew, onEdit }) {
 }
 
 /** Downloads the sessions done with them between two dates, as a PDF (pdfUrl: where from, for the parent's page). */
-export function SessionsPdf({ c, onClose, pdfUrl = `/api/clients/${c.id}/sessions.pdf` }) {
+export function SessionsPdf({ c, onClose, pdfUrl = `/clients/${c.id}/sessions.pdf` }) {
   const { term } = useBusiness();
   const today = localToday();
   const [f, setF] = useState({ from: `${today.slice(0, 7)}-01`, to: today, history: c.history.length > 0 });
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState(null);
-  const download = async () => {
+  const submit = async () => {
     setBusy(true); setErr(null);
     try {
-      const res = await fetch(`${pdfUrl}?from=${f.from}&to=${f.to}&history=${f.history ? 1 : 0}`, { credentials: 'same-origin' });
-      if (!res.ok) { const d = await res.json().catch(() => ({})); throw new Error(t(d.error) || t('Request failed ({status})', { status: res.status })); }
-      const name = /filename="([^"]+)"/.exec(res.headers.get('Content-Disposition') || '')?.[1] || 'sessions.pdf';
-      const url = URL.createObjectURL(await res.blob());
-      const a = Object.assign(document.createElement('a'), { href: url, download: name });
-      document.body.appendChild(a); a.click(); a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 10000);
+      await download(`${pdfUrl}${qs({ from: f.from, to: f.to, history: f.history ? 1 : 0 })}`, 'sessions.pdf');
       onClose();
     } catch (e) { setErr(e.message); } finally { setBusy(false); }
   };
   return (
-    <Modal title={t(`PDF of the ${term('events')} done`)} onClose={onClose} onSubmit={download}
+    <Modal title={t(`PDF of the ${term('events')} done`)} onClose={onClose} onSubmit={submit}
       footer={<>
         <button type="button" className="btn" onClick={onClose}>{t('Cancel')}</button>
         <button className="btn btn-primary" disabled={busy}><IconDownload width="15" />{t('Download')}</button>
