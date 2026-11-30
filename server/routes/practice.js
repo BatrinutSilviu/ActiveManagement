@@ -10,7 +10,7 @@
 import express from 'express';
 import { db, tx } from '../db.js';
 import { toBani, toRon } from '../domain/money.js';
-import { getBusiness } from '../domain/business.js';
+import { featureOn, getBusiness } from '../domain/business.js';
 import { writeSessionsPdf } from '../domain/sessionsPdf.js';
 import { httpError, idParam, isDate, need, today } from '../http.js';
 
@@ -160,6 +160,7 @@ router.get('/clients/:id', (req, res) => {
     ...c, conditions: JSON.parse(owed.conditions), travel_fee: toRon(c.travel_fee), other_therapies: JSON.parse(c.other_therapies || '[]'), diagnoses: JSON.parse(c.diagnoses || '[]'), doctors: JSON.parse(c.doctors || '[]'), medications: JSON.parse(c.medications || '[]'), unbilled: toRon(owed.unbilled), unpaid: toRon(owed.unpaid),
     notes: db.prepare('SELECT * FROM client_notes WHERE client_id = ? ORDER BY date DESC, id DESC').all(id),
     history: loadHistory(id),
+    place_suggestions: placeSuggestions(c),
     packages: loadPackages('WHERE p.client_id = ?', [id]),
     appointments: loadAppointments('WHERE a.client_id = ?', [id], 'ORDER BY a.date DESC, a.start_time DESC'),
     invoices: loadInvoices('WHERE i.client_id = ?', [id]),
@@ -212,8 +213,8 @@ export function sendSessionsPdf(res, id, query) {
 
 /* ------------------------------------------------------------------ history from before the app */
 
-// An entry is a service and either the hours done (kind 'hours') or the days it was done on (kind 'dates'), each day
-// with how long it took: dates [{ date, minutes }].
+// An entry is a service and either the hours done (kind 'hours', with where they happened: place) or the days it was
+// done on (kind 'dates'), each day with how long it took and where: dates [{ date, minutes, place }].
 function readHistory(body) {
   const service = body.service_id ? Number(body.service_id) : null;
   need(service, 'Choose the service');
@@ -221,27 +222,37 @@ function readHistory(body) {
   if (body.kind === 'dates') {
     const days = new Map();
     for (const d of Array.isArray(body.dates) ? body.dates : []) {
-      const { date, minutes } = typeof d === 'string' ? { date: d } : d || {};
+      const { date, minutes, place } = typeof d === 'string' ? { date: d } : d || {};
       need(isDate(date), 'A date isn’t valid');
       const min = minutes == null || minutes === '' ? null : Math.round(Number(minutes));
       need(min === null || (min > 0 && min <= 1440), 'A duration has to be between 1 and 1440 minutes');
-      days.set(date, { date, minutes: min });
+      days.set(date, { date, minutes: min, place: text(place, 300) });
     }
     need(days.size, 'Add at least one date');
     need(days.size <= 1000, 'Too many dates');
-    return [service, null, JSON.stringify([...days.values()].sort((a, b) => a.date.localeCompare(b.date)))];
+    return [service, null, JSON.stringify([...days.values()].sort((a, b) => a.date.localeCompare(b.date))), null];
   }
   const hours = Math.round(Number(String(body.hours ?? '').replace(',', '.')) * 100) / 100;
   need(Number.isFinite(hours) && hours > 0 && hours <= 100000, 'The hours have to be a number above 0');
-  return [service, hours, null];
+  return [service, hours, null, text(body.place, 300)];
+}
+
+/** Addresses offered for where a history session happened: the practice's locations, the saved places (Trips) and
+ * the patient's own address, each address once. */
+function placeSuggestions(client) {
+  const all = [...(getBusiness()?.locations || []).map((l) => ({ label: l.name, address: l.address })),
+    ...(featureOn('trips') ? db.prepare('SELECT name AS label, address FROM places ORDER BY name COLLATE NOCASE').all() : []),
+    { label: client.name, address: client.address }];
+  const seen = new Set();
+  return all.filter((p) => p.address && !seen.has(p.address) && seen.add(p.address));
 }
 
 /** A patient's history from before the app, oldest entry first; duration = the service's, in minutes (for dated entries). */
-export const loadHistory = (clientId) => db.prepare(`SELECT h.id, h.service_id, h.hours, h.dates, et.name AS service_name, et.duration
+export const loadHistory = (clientId) => db.prepare(`SELECT h.id, h.service_id, h.hours, h.dates, h.place, et.name AS service_name, et.duration
   FROM client_history h LEFT JOIN event_types et ON et.id = h.service_id WHERE h.client_id = ? ORDER BY h.id`).all(clientId)
   .map((h) => ({ ...h, kind: h.dates ? 'dates' : 'hours', dates: h.dates ? JSON.parse(h.dates).map(historyDay) : [] }));
-// A dated entry's day: { date, minutes } (entries made before durations were asked for keep just the date).
-const historyDay = (d) => (typeof d === 'string' ? { date: d, minutes: null } : d);
+// A dated entry's day: { date, minutes, place } (entries made before durations were asked for keep just the date).
+const historyDay = (d) => (typeof d === 'string' ? { date: d, minutes: null, place: null } : { place: null, ...d });
 
 // Each service once per patient: it has either its hours or its dates.
 function oneEntryPerService(clientId, serviceId, exceptId = 0) {
@@ -252,7 +263,7 @@ function oneEntryPerService(clientId, serviceId, exceptId = 0) {
 router.post('/clients/:id/history', (req, res) => {
   getClient(idParam(req));
   oneEntryPerService(idParam(req), Number(req.body.service_id));
-  const { lastInsertRowid } = db.prepare('INSERT INTO client_history (client_id, service_id, hours, dates) VALUES (?, ?, ?, ?)')
+  const { lastInsertRowid } = db.prepare('INSERT INTO client_history (client_id, service_id, hours, dates, place) VALUES (?, ?, ?, ?, ?)')
     .run(idParam(req), ...readHistory(req.body));
   res.json({ id: Number(lastInsertRowid) });
 });
@@ -261,7 +272,7 @@ router.put('/client-history/:id', (req, res) => {
   const row = db.prepare('SELECT client_id FROM client_history WHERE id = ?').get(idParam(req));
   if (!row) throw httpError(404, 'This entry no longer exists');
   oneEntryPerService(row.client_id, Number(req.body.service_id), idParam(req));
-  const r = db.prepare('UPDATE client_history SET service_id = ?, hours = ?, dates = ? WHERE id = ?').run(...readHistory(req.body), idParam(req));
+  const r = db.prepare('UPDATE client_history SET service_id = ?, hours = ?, dates = ?, place = ? WHERE id = ?').run(...readHistory(req.body), idParam(req));
   if (!r.changes) throw httpError(404, 'This entry no longer exists');
   res.json({ ok: true });
 });

@@ -76,9 +76,9 @@ export function writeSessionsPdf(out, { business, client, from, to, sessions, hi
     // At home: their address only when the session was somewhere else than the one on their page.
     : [w.home, a.address && a.address !== client.address ? a.address : null].filter(Boolean).join(' · '));
   const rows = [
-    ...history.filter((h) => h.kind !== 'dates').map((h) => ({ date: '—', time: '', service: h.service_name, place: `${w.history} · ${w.inHours}`, min: Math.round(h.hours * 60), count: 0 })),
+    ...history.filter((h) => h.kind !== 'dates').map((h) => ({ date: '—', time: '', service: h.service_name, place: [w.history, h.place, w.inHours].filter(Boolean).join(' · '), min: Math.round(h.hours * 60), count: 0 })),
     ...history.filter((h) => h.kind === 'dates').flatMap((h) => h.dates.map((d) => ({
-      sort: d.date, date: day(d.date), service: h.service_name, place: w.history, min: d.minutes || h.duration || null, count: 1,
+      sort: d.date, date: day(d.date), service: h.service_name, place: [w.history, d.place].filter(Boolean).join(' · '), min: d.minutes || h.duration || null, count: 1,
     }))).sort((x, y) => x.sort.localeCompare(y.sort)),
     ...sessions.map((a) => ({
       date: day(a.date), time: [a.start_time, a.end_time].filter(Boolean).join('–'), service: a.type_name, therapist: a.therapist,

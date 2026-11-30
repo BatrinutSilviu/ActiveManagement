@@ -1022,6 +1022,8 @@ ALTER TABLE client_history_new RENAME TO client_history;
 CREATE INDEX client_history_client ON client_history (client_id);
 `);
 }
+// Where an hours entry's sessions happened (a dated entry keeps a place on each day, in its dates JSON).
+if (!columns('client_history').includes('place')) db.exec('ALTER TABLE client_history ADD COLUMN place TEXT');
 // The advance each person pays to hold their place (bani, 0 = none), part of the price; and which attendees paid it.
 if (!columns('events').includes('advance_fee')) db.exec('ALTER TABLE events ADD COLUMN advance_fee INTEGER NOT NULL DEFAULT 0');
 if (!columns('event_attendees').includes('advance_paid')) db.exec('ALTER TABLE event_attendees ADD COLUMN advance_paid INTEGER NOT NULL DEFAULT 0');

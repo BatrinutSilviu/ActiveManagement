@@ -40,7 +40,7 @@ router.get('/parent/children/:id', (req, res) => {
     invoices: loadInvoices('WHERE i.client_id = ?', [id]).map((i) => ({
       id: i.id, kind: i.kind, number: i.number, date: i.date, amount: i.amount, paid: !!i.paid,
     })),
-    history: loadHistory(id).map((h) => ({ id: h.id, kind: h.kind, service_name: h.service_name, hours: h.hours, dates: h.dates, duration: h.duration })),
+    history: loadHistory(id).map((h) => ({ id: h.id, kind: h.kind, service_name: h.service_name, hours: h.hours, place: h.place, dates: h.dates, duration: h.duration })),
   });
 });
 
