@@ -224,35 +224,45 @@ const pdfHeaders = (res, name, fallback, from, to) => res.set({
 });
 
 // The sessions each patient of a legal entity did between two dates, by service, as a PDF to give to the entity
-// (Statistics → PDF): done sessions, and the dated days of their history from before the app in the period. The
-// patients are the entity's today (archived ones too).
+// (Statistics → PDF). status: which sessions it counts: 'done' (the default: done sessions and the dated days of the
+// history from before the app in the period, which were all done), 'cancelled', or 'both' (done and cancelled apart).
+// The patients are the entity's today (archived ones too).
+const ENTITY_PDF_STATUSES = { done: ['done'], cancelled: ['cancelled'], both: ['done', 'cancelled'] };
 router.get('/practice/entity-sessions.pdf', (req, res) => {
   const { from, to } = pdfPeriod(req.query);
   const entity = text(req.query.entity, 80);
   need(entity, 'Choose the legal entity');
   readEntity(entity);
-  const patients = new Map(); // client id -> { name, services: Map(service name -> sessions) }
-  const add = (id, name, service, n) => {
+  const status = req.query.status || 'done';
+  need(Object.hasOwn(ENTITY_PDF_STATUSES, status), 'Unknown status');
+  const statuses = ENTITY_PDF_STATUSES[status];
+  const patients = new Map(); // client id -> { name, services: Map(service name -> { done, cancelled }) }
+  const add = (id, name, service, kind, n) => {
     const p = patients.get(id) ?? patients.set(id, { name, services: new Map() }).get(id);
-    p.services.set(service ?? '', (p.services.get(service ?? '') || 0) + n);
+    const key = service ?? '';
+    if (!p.services.has(key)) p.services.set(key, { done: 0, cancelled: 0 });
+    p.services.get(key)[kind] += n;
   };
-  for (const r of db.prepare(`SELECT c.id, c.name, et.name AS service, COUNT(*) AS n FROM appointments a
+  for (const r of db.prepare(`SELECT c.id, c.name, et.name AS service, a.status, COUNT(*) AS n FROM appointments a
     JOIN clients c ON c.id = a.client_id LEFT JOIN event_types et ON et.id = a.type_id
-    WHERE c.entity = ? AND a.status = 'done' AND a.date BETWEEN ? AND ? GROUP BY c.id, a.type_id`).all(entity, from, to)) add(r.id, r.name, r.service, r.n);
-  for (const h of db.prepare(`SELECT c.id, c.name, et.name AS service, h.dates FROM client_history h
-    JOIN clients c ON c.id = h.client_id LEFT JOIN event_types et ON et.id = h.service_id
-    WHERE c.entity = ? AND h.dates IS NOT NULL`).all(entity)) {
-    const n = JSON.parse(h.dates).map(historyDay).filter((d) => d.date >= from && d.date <= to).length;
-    if (n) add(h.id, h.name, h.service, n);
+    WHERE c.entity = ? AND a.status IN (${statuses.map(() => '?').join(', ')}) AND a.date BETWEEN ? AND ?
+    GROUP BY c.id, a.type_id, a.status`).all(entity, ...statuses, from, to)) add(r.id, r.name, r.service, r.status, r.n);
+  if (statuses.includes('done')) {
+    for (const h of db.prepare(`SELECT c.id, c.name, et.name AS service, h.dates FROM client_history h
+      JOIN clients c ON c.id = h.client_id LEFT JOIN event_types et ON et.id = h.service_id
+      WHERE c.entity = ? AND h.dates IS NOT NULL`).all(entity)) {
+      const n = JSON.parse(h.dates).map(historyDay).filter((d) => d.date >= from && d.date <= to).length;
+      if (n) add(h.id, h.name, h.service, 'done', n);
+    }
   }
   const byName = (a, b) => a.localeCompare(b, 'ro', { sensitivity: 'base' });
   const list = [...patients.values()].sort((a, b) => byName(a.name, b.name)).map((p) => ({
     name: p.name,
     // "No service" (empty name) last.
-    services: [...p.services].sort(([a], [b]) => (!a - !b) || byName(a, b)).map(([service, sessions]) => ({ service: service || null, sessions })),
+    services: [...p.services].sort(([a], [b]) => (!a - !b) || byName(a, b)).map(([service, n]) => ({ service: service || null, ...n })),
   }));
-  pdfHeaders(res, entity, 'entity', from, to);
-  writeEntityPdf(res, { business: getBusiness(), entity, from, to, patients: list });
+  pdfHeaders(res, entity + { done: '', cancelled: ' cancelled', both: ' all' }[status], 'entity', from, to);
+  writeEntityPdf(res, { business: getBusiness(), entity, from, to, status, patients: list });
 });
 
 /* ------------------------------------------------------------------ history from before the app */

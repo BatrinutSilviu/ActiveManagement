@@ -128,13 +128,14 @@ function Breakdown({ title, rows, empty, total }) {
   );
 }
 
-/** Downloads, for one legal entity, each of its patients with the number of sessions done per service in a period.
+/** Downloads, for one legal entity, each of its patients with the number of sessions done, cancelled or both per
+ *  service in a period.
  *  The entities offered: the business's, and any a patient still has (one no longer listed in Settings). */
 function EntityPdf({ from, to, onClose }) {
-  const { business, term } = useBusiness();
+  const { business, term, Term } = useBusiness();
   const { data: inUse } = useApi('/practice/names-in-use');
   const entities = [...new Set([...(business?.entities || []), ...(inUse?.entities || [])])];
-  const [f, setF] = useState({ entity: '', from, to });
+  const [f, setF] = useState({ entity: '', from, to, status: 'done' });
   const entity = f.entity || (entities.length === 1 ? entities[0] : '');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState(null);
@@ -152,12 +153,22 @@ function EntityPdf({ from, to, onClose }) {
         <button className="btn btn-primary" disabled={busy}><IconDownload width="15" />{t('Download')}</button>
       </>}>
       {err && <div className="error-box" style={{ marginBottom: 12 }}>{err}</div>}
-      <p className="hint" style={{ marginTop: 0 }}>{t(`Each patient of the legal entity, with the number of ${term('events')} done per ${term('sport')} (and the dated ones from before the app). The patients are the ones the entity has now.`)}</p>
+      <p className="hint" style={{ marginTop: 0 }}>{t({
+        done: `Each patient of the legal entity, with the number of ${term('events')} done per ${term('sport')} (and the dated ones from before the app). The patients are the ones the entity has now.`,
+        cancelled: `Each patient of the legal entity, with the number of ${term('events')} cancelled per ${term('sport')}. The patients are the ones the entity has now.`,
+        both: `Each patient of the legal entity, with the number of ${term('events')} done (and the dated ones from before the app) and cancelled per ${term('sport')}, in separate columns. The patients are the ones the entity has now.`,
+      }[f.status])}</p>
       <div className="form-grid">
         <label className="field full">{t('Legal entity')}
           <Select value={entity} onChange={(e) => setF({ ...f, entity: e.target.value })} required>
             <option value="">{t('— choose —')}</option>
             {entities.map((e) => <option key={e} value={e}>{e}</option>)}
+          </Select></label>
+        <label className="field full">{t(Term('events'))}
+          <Select value={f.status} onChange={(e) => setF({ ...f, status: e.target.value })}>
+            <option value="done">{t('Only done')}</option>
+            <option value="cancelled">{t('Only cancelled')}</option>
+            <option value="both">{t('Done and cancelled')}</option>
           </Select></label>
         <label className="field">{t('From')}
           <input type="date" value={f.from} max={f.to || undefined} onChange={(e) => setF({ ...f, from: e.target.value })} required /></label>

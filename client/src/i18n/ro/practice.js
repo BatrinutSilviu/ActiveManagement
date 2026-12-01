@@ -293,6 +293,11 @@ export default {
   'PDF by legal entity': 'PDF pe entitate juridică', 'Choose the legal entity': 'Alege entitatea juridică',
   'Each patient of the legal entity, with the number of sessions done per service (and the dated ones from before the app). The patients are the ones the entity has now.':
     'Fiecare pacient al entității juridice, cu numărul de ședințe efectuate pe serviciu (și cele cu dată de dinainte de aplicație). Pacienții sunt cei pe care entitatea îi are acum.',
+  'Each patient of the legal entity, with the number of sessions cancelled per service. The patients are the ones the entity has now.':
+    'Fiecare pacient al entității juridice, cu numărul de ședințe anulate pe serviciu. Pacienții sunt cei pe care entitatea îi are acum.',
+  'Each patient of the legal entity, with the number of sessions done (and the dated ones from before the app) and cancelled per service, in separate columns. The patients are the ones the entity has now.':
+    'Fiecare pacient al entității juridice, cu numărul de ședințe efectuate (și cele cu dată de dinainte de aplicație) și anulate pe serviciu, în coloane separate. Pacienții sunt cei pe care entitatea îi are acum.',
+  'Only done': 'Doar efectuate', 'Only cancelled': 'Doar anulate', 'Done and cancelled': 'Efectuate și anulate',
   'The start date is after the end date': 'Data de început e după data de sfârșit', Download: 'Descarcă',
   // Parent / tutor accounts
   Parent: 'Părinte', 'sees only their child’s page': 'vede doar pagina copilului său', 'Add a child': 'Adaugă un copil', '+ child…': '+ copil…',

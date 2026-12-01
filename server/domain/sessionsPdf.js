@@ -16,6 +16,9 @@ const WORDS = {
     history: 'Before the app', inHours: 'no dates',
     entityTitle: 'Sessions by legal entity', entity: 'Legal entity', count: 'Sessions', noService: 'No service',
     grand: (p, n) => `Total: ${p} ${p === 1 ? 'patient' : 'patients'}, ${n} ${n === 1 ? 'session' : 'sessions'}`,
+    patients: (p) => `Total: ${p} ${p === 1 ? 'patient' : 'patients'}`,
+    filters: { done: 'Done', cancelled: 'Cancelled', both: 'Done and cancelled' },
+    noneOf: { cancelled: 'No cancelled sessions in this period.', both: 'No sessions done or cancelled in this period.' },
   },
   ro: {
     title: 'Ședințe efectuate', patient: 'Pacient', period: 'Perioada', date: 'Data', time: 'Ora', service: 'Serviciu',
@@ -25,6 +28,9 @@ const WORDS = {
     history: 'Înainte de aplicație', inHours: 'fără date',
     entityTitle: 'Ședințe pe entitate juridică', entity: 'Entitate juridică', count: 'Ședințe', noService: 'Fără serviciu',
     grand: (p, n) => `Total: ${p} ${p === 1 ? 'pacient' : 'pacienți'}, ${n} ${n === 1 ? 'ședință' : 'ședințe'}`,
+    patients: (p) => `Total: ${p} ${p === 1 ? 'pacient' : 'pacienți'}`,
+    filters: { done: 'Efectuate', cancelled: 'Anulate', both: 'Efectuate și anulate' },
+    noneOf: { cancelled: 'Nicio ședință anulată în această perioadă.', both: 'Nicio ședință efectuată sau anulată în această perioadă.' },
   },
 };
 
@@ -142,24 +148,33 @@ export function writeSessionsPdf(out, { business, client, from, to, sessions, hi
 }
 
 /** Writes the sessions each patient of a legal entity did in a period: patients [{ name, services: [{ service,
- *  sessions }] }], in the order to print. Only names and counts: nothing else about the patients. */
-export function writeEntityPdf(out, { business, entity, from, to, patients }) {
+ *  done, cancelled }] }], in the order to print. status: which sessions are counted ('done', 'cancelled' or 'both':
+ *  done, cancelled and their total in columns of their own). Only names and counts: nothing else about the patients. */
+export function writeEntityPdf(out, { business, entity, from, to, status = 'done', patients }) {
   const w = wordsOf(business);
-  const pdf = startPdf(out, business, w.entityTitle, [[w.entity, entity], [w.period, `${formatDay(business, from)} – ${formatDay(business, to)}`]]);
+  const pdf = startPdf(out, business, w.entityTitle, [[w.entity, entity], [w.period, `${formatDay(business, from)} – ${formatDay(business, to)}`],
+    [w.count, w.filters[status]]]);
   const { doc } = pdf;
-  const { row, header } = table(pdf, [{ label: w.patient, w: 0 }, { label: w.service, w: 200 }, { label: w.count, w: 70, right: true }]);
+  // The number columns, each a count of a service's sessions ({ done, cancelled }).
+  const both = status === 'both';
+  const counts = both
+    ? [{ label: w.filters.done, n: (s) => s.done }, { label: w.filters.cancelled, n: (s) => s.cancelled }, { label: w.total, n: (s) => s.done + s.cancelled }]
+    : [{ label: w.count, n: (s) => s[status] }];
+  const { row, header } = table(pdf, [{ label: w.patient, w: 0 }, { label: w.service, w: 200 },
+    ...counts.map((c) => ({ label: c.label, w: 70, right: true }))]);
   if (!patients.length) {
-    doc.font('r').fontSize(10).text(w.none);
+    doc.font('r').fontSize(10).text(w.noneOf[status] ?? w.none);
   } else {
     header();
-    let all = 0;
+    const sum = (list) => list.reduce((a, s) => ({ done: a.done + s.done, cancelled: a.cancelled + s.cancelled }), { done: 0, cancelled: 0 });
+    const numbers = (s) => counts.map((c) => String(c.n(s)));
     for (const p of patients) {
-      p.services.forEach((s, i) => row([i ? '' : p.name, s.service || w.noService, String(s.sessions)], { carry: p.name }));
-      const n = p.services.reduce((a, s) => a + s.sessions, 0);
-      if (p.services.length > 1) row(['', w.total, String(n)], { bold: true, carry: p.name });
-      all += n;
+      p.services.forEach((s, i) => row([i ? '' : p.name, s.service || w.noService, ...numbers(s)], { carry: p.name }));
+      const t = sum(p.services);
+      if (p.services.length > 1) row(['', w.total, ...numbers(t)], { bold: true, carry: p.name });
     }
-    row([w.grand(patients.length, all), '', ''], { bold: true, fill: '#eee' });
+    const all = sum(patients.flatMap((p) => p.services));
+    row(both ? [w.patients(patients.length), '', ...numbers(all)] : [w.grand(patients.length, counts[0].n(all)), '', ''], { bold: true, fill: '#eee' });
   }
   finishPdf(pdf);
 }
