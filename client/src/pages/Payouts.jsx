@@ -199,16 +199,18 @@ export default function Payouts() {
                             </td>
                           )}
                           {canEdit && (
-                            <td className="r actions" style={{ whiteSpace: 'nowrap' }}>
-                              {p.owed >= 0.01 && (
-                                <button className="btn btn-sm btn-primary" onClick={() => setPaying(p)}>
-                                  {Math.abs(p.paid) >= 0.01 ? t('Pay rest') : t('Mark paid')}</button>
-                              )}
-                              {p.owed >= 0.01 && p.id != null && (
-                                <button className="btn btn-sm" style={{ marginLeft: 6 }} onClick={() => personToFund(p)}
-                                  title={t('Not paid to {name}: what they’re still owed goes to the general community fund', { name: p.name })}>{t('To general fund')}</button>
-                              )}
-                              {Math.abs(p.paid) >= 0.01 && <button className="btn btn-sm" style={{ marginLeft: 6 }} onClick={() => undoPaid(p)}>{t('Undo')}</button>}
+                            <td className="r actions">
+                              <div className="pay-actions">
+                                {p.owed >= 0.01 && (
+                                  <button className="btn btn-sm btn-primary" onClick={() => setPaying(p)}>
+                                    {Math.abs(p.paid) >= 0.01 ? t('Pay rest') : t('Mark paid')}</button>
+                                )}
+                                {p.owed >= 0.01 && p.id != null && (
+                                  <button className="btn btn-sm" onClick={() => personToFund(p)}
+                                    title={t('Not paid to {name}: what they’re still owed goes to the general community fund', { name: p.name })}>{t('To general fund')}</button>
+                                )}
+                                {Math.abs(p.paid) >= 0.01 && <button className="btn btn-sm" onClick={() => undoPaid(p)}>{t('Undo')}</button>}
+                              </div>
                             </td>
                           )}
                         </tr>

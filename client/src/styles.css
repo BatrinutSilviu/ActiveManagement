@@ -594,6 +594,9 @@ fieldset.plain { border: 0; padding: 0; margin: 0; min-width: 0; }
 .link-btn { font: inherit; font-weight: 600; color: var(--accent); background: none; border: 0; padding: 0; cursor: pointer; }
 .role-select { width: 140px; }
 
+/* A payout row's buttons: side by side, stacked (full width of the cell) on phones so none is cut off. */
+.pay-actions { display: flex; gap: 6px; justify-content: flex-end; white-space: nowrap; }
+
 /* ---------- phones */
 /* Tables mark secondary columns `hide-sm`; what they hold moves into a `show-sm` line under the row title. */
 .show-sm { display: none; }
@@ -619,6 +622,7 @@ fieldset.plain { border: 0; padding: 0; margin: 0; min-width: 0; }
   thead th:first-child, tbody td:first-child, tfoot td:first-child { padding-left: 16px; }
   th:last-child, td:last-child { padding-right: 16px; }
   td.actions { padding-left: 0; padding-right: 8px; }
+  .pay-actions { flex-direction: column; align-items: stretch; }
   .cell-wrap { min-width: 0; }
 
   .card-pad { padding: 16px; }
@@ -651,7 +655,7 @@ fieldset.plain { border: 0; padding: 0; margin: 0; min-width: 0; }
   /* tab strips scroll sideways instead of wrapping their labels */
   .segmented { max-width: 100%; overflow-x: auto; scrollbar-width: none; }
   .segmented::-webkit-scrollbar { display: none; }
-  .segmented button { padding: 6px 10px; }
+  .segmented button { padding: 6px 12px; min-height: 38px; } /* big enough to tap */
   .row-actions { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 4px; }
   .row-actions .link-btn { font-size: 13px; padding: 4px 0; }
   .month-nav { width: 100%; }
