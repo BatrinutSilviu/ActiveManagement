@@ -1,7 +1,9 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../../api.js';
-import { useApi, usePermissions } from '../../hooks.js';
+import { useApi, usePermissions, usePersistentState } from '../../hooks.js';
+import Select from '../../components/Select.jsx';
+import { r2 } from '../../util.js';
 import { date, money0, monthName, number, signedMoney } from '../../format.js';
 import { t, tn } from '../../i18n/index.js';
 
@@ -15,6 +17,8 @@ export function PointsReview({ month, onChanged }) {
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
   const { canEdit } = usePermissions();
+  // The events table is closed by default; whether it's open, the sport and "only changed" are remembered.
+  const [view, setView] = usePersistentState('payouts-review-view', { open: false, sport: '', changed: false });
   if (!r) return null;
   const c = r.closed;
   const calc = async () => {
@@ -23,6 +27,15 @@ export function PointsReview({ month, onChanged }) {
     setBusy(false);
   };
   const shown = (e) => (c && c.data[e.id] ? c.data[e.id].total : null);
+  // Real points differ from the estimate; "changed" also counts events that would change if recalculated.
+  const differs = (e) => shown(e) != null && Math.abs(shown(e) - e.estimate) >= 0.01;
+  const isChanged = (e) => differs(e) || (c?.outOfDate && Math.abs((shown(e) ?? 0) - e.total) >= 0.01);
+  // A sport remembered from another month stays in the list, so it can be seen and cleared.
+  const sports = [...new Set([...r.now.events.map((e) => e.type_name), view.sport])].filter(Boolean).sort();
+  const events = r.now.events.filter((e) => (!view.sport || e.type_name === view.sport) && (!view.changed || isChanged(e)));
+  const totals = (list) => ({ estimate: r2(list.reduce((a, e) => a + e.estimate, 0)), real: c ? r2(list.reduce((a, e) => a + (shown(e) ?? 0), 0)) : null });
+  const all = totals(r.now.events), inView = totals(events);
+  const changedCount = r.now.events.filter(isChanged).length;
   const status = !c ? (r.canClose ? t('Not calculated yet') : t('Estimates — the month isn’t over'))
     : c.outOfDate ? t('Out of date') : t('Real points');
   return (
@@ -49,14 +62,28 @@ export function PointsReview({ month, onChanged }) {
         </p>
       )}
       {r.live > 0 && <p className="hint" style={{ padding: '0 22px 12px', margin: 0 }}>{tn(r.live, '{n} event is still live in this month — not counted until finalized.', '{n} events are still live in this month — not counted until finalized.')}</p>}
-      <div className="table-wrap">
-        {r.now.events.length ? (
+      {r.now.events.length > 0 && (
+        <div className="filters" style={{ padding: '0 22px', marginBottom: 12 }}>
+          <span>{t('{n} events', { n: r.now.events.length })} · {t('estimate {est}', { est: number(all.estimate) })}{c ? ` · ${t('real {real}', { real: number(all.real) })}` : ''}
+            {changedCount ? ` · ${t('{n} changed', { n: changedCount })}` : ''}</span>
+          <button className="btn btn-sm" onClick={() => setView({ ...view, open: !view.open })} aria-expanded={view.open}>{view.open ? t('Hide events') : t('Show events')}</button>
+          {view.open && (sports.length > 1 || view.sport) && (
+            <Select value={view.sport} onChange={(e) => setView({ ...view, sport: e.target.value })} aria-label={t('Sport')}>
+              <option value="">{t('All sports')}</option>
+              {sports.map((s) => <option key={s} value={s}>{s}</option>)}
+            </Select>
+          )}
+          {view.open && <label className="check"><input type="checkbox" checked={view.changed} onChange={(e) => setView({ ...view, changed: e.target.checked })} />{t('Only changed')}</label>}
+        </div>
+      )}
+      {view.open && r.now.events.length > 0 && <div className="table-wrap">
+        {events.length ? (
           <table>
             <thead><tr><th>{t('Event')}</th><th className="r hide-sm">{t('Profit')}</th><th className="r hide-sm">{t('Time + people + impact')}</th><th className="r hide-sm">{t('Profit pts (est. → real)')}</th><th className="r">{t('Estimate')}</th><th className="r">{t('Real')}</th></tr></thead>
             <tbody>
-              {r.now.events.map((e) => {
-                const real = c ? shown(e) : null;
-                const changed = real != null && Math.abs(real - e.estimate) >= 0.01;
+              {events.map((e) => {
+                const real = shown(e);
+                const changed = differs(e);
                 return (
                   <tr key={e.id}>
                     <td className="cell-wrap"><Link to={`/events/${e.id}`}>{e.name}</Link>
@@ -71,12 +98,13 @@ export function PointsReview({ month, onChanged }) {
                 );
               })}
             </tbody>
-            <tfoot><tr><td colSpan={4} className="hide-sm">{tn(r.now.events.length, '{n} finalized event', '{n} finalized events')}</td><td className="show-sm" />
-              <td className="r">{number(Math.round(r.now.events.reduce((a, e) => a + e.estimate, 0) * 100) / 100)}</td>
-              <td className="r">{c ? number(Math.round(r.now.events.reduce((a, e) => a + (shown(e) ?? 0), 0) * 100) / 100) : '—'}</td></tr></tfoot>
+            <tfoot><tr><td colSpan={4} className="hide-sm">{tn(events.length, '{n} finalized event', '{n} finalized events')}</td><td className="show-sm" />
+              <td className="r">{number(inView.estimate)}</td>
+              <td className="r">{c ? number(inView.real) : '—'}</td></tr></tfoot>
           </table>
-        ) : <div className="empty">{t('No finalized events this month.')}</div>}
-      </div>
+        ) : <div className="empty">{t('No events match these filters.')}</div>}
+      </div>}
+      {!r.now.events.length && <div className="empty">{t('No finalized events this month.')}</div>}
     </div>
   );
 }

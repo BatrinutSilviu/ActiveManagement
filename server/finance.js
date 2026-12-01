@@ -247,10 +247,10 @@ export function taskLines(where = '1', params = []) {
   const shares = getTaskShares();
   const lines = db.prepare(`
     SELECT t.id, t.event_id, t.task, t.person_id, t.free, p.name AS person_name, p.is_founder, e.points AS event_points,
-      e.name AS title, e.date, e.status, e.skipped_tasks, e.task_points, a.name AS activity_name,
+      e.name AS title, e.date, e.status, e.skipped_tasks, e.task_points, a.name AS activity_name, e.type_id, et.name AS type_name,
       (SELECT COUNT(*) FROM event_tasks x WHERE x.event_id = t.event_id AND x.task = t.task) AS sharing
     FROM event_tasks t JOIN events e ON e.id = t.event_id JOIN people p ON p.id = t.person_id
-    LEFT JOIN activities a ON a.id = e.activity_id
+    LEFT JOIN activities a ON a.id = e.activity_id LEFT JOIN event_types et ON et.id = e.type_id
     WHERE ${where} ORDER BY e.date, t.id`).all(...params);
   // An event's points depend on its profit unless typed by hand, so they come from the shaped event.
   const ids = [...new Set(lines.map((l) => l.event_id))];
@@ -515,7 +515,8 @@ export function computeFounders(ym) {
   const linesOf = (list) => (list.length ? taskLines(`t.event_id IN (${list.map(() => '?').join(',')})`, ids(list)) : []);
   const ledger = [
     ...linesOf(done).map((l) => ({ source: 'event', id: l.id, person_id: l.person_id, person_name: l.person_name, task: l.task, free: l.free,
-      points: l.points, event_id: l.event_id, title: l.title, date: l.date, activity_name: l.activity_name, sharing: l.sharing })),
+      points: l.points, event_id: l.event_id, title: l.title, date: l.date, activity_name: l.activity_name, sharing: l.sharing,
+      type_id: l.type_id, type_name: l.type_name })),
     ...db.prepare(`
       SELECT 'contribution' AS source, c.id, c.person_id, p.name AS person_name, NULL AS task, c.points, NULL AS event_id,
         COALESCE(c.note, a.name, 'Contribution') AS title, c.date, a.name AS activity_name, c.activity_id, c.note

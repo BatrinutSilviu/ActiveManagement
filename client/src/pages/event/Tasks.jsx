@@ -59,7 +59,7 @@ export default function Tasks({ e, reload }) {
           ? <span className="badge">{t('Set by hand')}</span>
           : e.points_real
             ? <><span className="badge status-completed" title={t('Calculated on the 1st of the next month, from the month’s profit')}>{t('Real')}</span>
-              <span className="muted">{t('{time} time + {people} participants + {money} share of the month’s profit + {impact} impact (estimate was {estimate})', { time: number(e.points_real.time), people: number(e.points_real.people ?? 0), money: number(e.points_real.money), impact: number(e.points_real.impact ?? 0), estimate: number(e.points_estimate) })} · <Link to="/payouts">{t('month review')}</Link></span></>
+              <span className="muted">{t('{time} time + {people} participants + {money} share of the month’s profit + {impact} impact (estimate was {estimate})', { time: number(e.points_real.time), people: number(e.points_real.people ?? 0), money: number(e.points_real.money), impact: number(e.points_real.impact ?? 0), estimate: number(e.points_estimate) })} · <Link to="/payouts?tab=points">{t('month review')}</Link></span></>
             : <><span className="badge" title={t('Final on the 1st of the next month: the profit points follow the whole month’s profit')}>{t('Estimate')}</span>
               <span className="muted">{t('{n} time', { n: number(auto.time) })} ({e.activity_name || t('no kind of event chosen')})
               {' '}+ {t('{n} for {count} participants', { n: number(auto.people), count: number(e.counted_participants || 0) })}{e.counted_participants > 0 && auto.peopleScale < 1 ? ` (${t('{pct}% — profit per person is low', { pct: Math.round(auto.peopleScale * 100) })})` : ''}

@@ -443,4 +443,15 @@ export default {
   'Money was moved to or from this sport’s fund, so it stays a sport': 'S-au mutat bani în sau din fondul acestui sport, așa că rămâne sport',
   'Money was moved to or from this sport’s fund, so it cannot be deleted': 'S-au mutat bani în sau din fondul acestui sport, așa că nu poate fi șters',
   '{amount} kept for unused vouchers, so up to {available} can move': '{amount} păstrați pentru vouchere nefolosite, deci se pot muta cel mult {available}',
+  // Payouts page: tabs, filters, grouped points
+  Section: 'Secțiune', History: 'Istoric', Everyone: 'Toată lumea', 'All kinds': 'Toate tipurile',
+  'Stock bought': 'Stoc cumpărat', Contributions: 'Contribuții',
+  'Search event or note…': 'Caută eveniment sau notă…', 'Open all': 'Deschide tot', 'Close all': 'Închide tot',
+  'Showing {shown} of {total} points': 'Se arată {shown} din {total} puncte', 'Clear filters': 'Șterge filtrele',
+  'No points match these filters.': 'Niciun punct nu corespunde filtrelor.',
+  'estimate {est}': 'estimat {est}', 'real {real}': 'real {real}', '{n} changed': '{n} modificate',
+  'Show events': 'Arată evenimentele', 'Hide events': 'Ascunde evenimentele', 'Only changed': 'Doar cele modificate',
+  'No events match these filters.': 'Niciun eveniment nu corespunde filtrelor.',
+  'No payouts match these filters.': 'Nicio plată nu corespunde filtrelor.',
+  '{n} done for free': '{n} făcute gratuit',
 };

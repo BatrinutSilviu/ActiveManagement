@@ -39,10 +39,10 @@ function AccountSection() {
   const parts = [
     { label: t('In the funds'), value: c.funds, hint: t('general + sport funds, to reinvest'), to: on('funds') ? '/sports' : null },
     c.owed >= 0
-      ? { label: t('Still to pay out'), value: c.owed, hint: t('founders’ and organisers’ payouts not sent yet'), to: '/payouts' }
-      : { label: t('Paid out beyond the calculated payouts'), value: c.owed, hint: t('more was sent than the profit split gives'), to: '/payouts' },
-    { label: t('Organisers’ share with no points'), value: c.unassigned, hint: t('nobody earned points in those months'), to: '/payouts' },
-  ].filter((p) => Math.abs(p.value) >= 0.01).map((p) => (p.to === '/payouts' && !on('payouts') ? { ...p, to: null } : p));
+      ? { label: t('Still to pay out'), value: c.owed, hint: t('founders’ and organisers’ payouts not sent yet'), to: '/payouts?tab=pay' }
+      : { label: t('Paid out beyond the calculated payouts'), value: c.owed, hint: t('more was sent than the profit split gives'), to: '/payouts?tab=pay' },
+    { label: t('Organisers’ share with no points'), value: c.unassigned, hint: t('nobody earned points in those months'), to: '/payouts?tab=pay' },
+  ].filter((p) => Math.abs(p.value) >= 0.01).map((p) => (p.to === '/payouts?tab=pay' && !on('payouts') ? { ...p, to: null } : p));
   return (
     <section className="card card-pad account-card">
       <div className="account-main">

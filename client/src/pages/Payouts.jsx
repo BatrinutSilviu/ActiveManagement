@@ -1,11 +1,10 @@
-import { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { api } from '../api.js';
-import { useApi, useChartColors, usePermissions } from '../hooks.js';
+import { useApi, useChartColors, usePermissions, usePersistentState } from '../hooks.js';
 import { date, money, money0, monthName, number, pctLabel, signedMoney } from '../format.js';
 import { confirmDelete } from '../components/Modal.jsx';
-import { IconEdit, IconPlus, IconTrash } from '../components/Icons.jsx';
-import { TASK_LABELS } from '../points.js';
+import { IconPlus, IconTrash } from '../components/Icons.jsx';
 import { t, tn } from '../i18n/index.js';
 import { Targets } from './payouts/Targets.jsx';
 import { ContributionForm } from './payouts/ContributionForm.jsx';
@@ -13,6 +12,10 @@ import { PayForm } from './payouts/PayForm.jsx';
 import { AwardForm } from './payouts/AwardForm.jsx';
 import { PointsReview } from './payouts/PointsReview.jsx';
 import { PayoutHistory } from './payouts/PayoutHistory.jsx';
+import { PointsEarned } from './payouts/PointsEarned.jsx';
+
+// The page's sections, one at a time (the one you were on is remembered).
+const TABS = [['pay', 'To pay'], ['awards', 'Awards'], ['points', 'Points'], ['history', 'History']];
 
 const shiftMonth = (ym, d) => {
   const [y, m] = ym.split('-').map(Number);
@@ -30,6 +33,11 @@ export default function Payouts() {
   const [paying, setPaying] = useState(null); // the person being marked as paid
   const [awarding, setAwarding] = useState(false);
   const { canEdit } = usePermissions();
+  const [savedTab, setTab] = usePersistentState('payouts-tab', 'pay');
+  // A link can open a section (?tab=points), e.g. an event's "month review"; otherwise the remembered one shows.
+  const askedTab = useSearchParams()[0].get('tab');
+  useEffect(() => { if (askedTab) setTab(askedTab); }, [askedTab, setTab]);
+  const tab = TABS.some(([k]) => k === savedTab) ? savedTab : 'pay';
   if (!r) return null;
 
   const s = r.split;
@@ -98,6 +106,10 @@ export default function Payouts() {
             ))}
           </div>
         )}
+        <div className="segmented" role="tablist" aria-label={t('Section')} style={{ alignSelf: 'flex-start' }}>
+          {TABS.map(([k, name]) => <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{t(name)}</button>)}
+        </div>
+        {tab === 'pay' && (
         <div className="grid grid-3-1" style={{ alignItems: 'start' }}>
           <div className="stack">
             <div className="card card-pad">
@@ -212,7 +224,9 @@ export default function Payouts() {
           </div>
           <Targets month={month} split={s} onSaved={reload} />
         </div>
+        )}
 
+        {tab === 'awards' && (
         <div className="card">
           <div className="card-pad card-head" style={{ marginBottom: 0 }}>
             <div><h2>{t('Awards')} · {monthName(month)}</h2>
@@ -240,50 +254,16 @@ export default function Payouts() {
             ) : <div className="empty">{t('No awards this month.')}</div>}
           </div>
         </div>
+        )}
 
-        <PointsReview key={month} month={month} onChanged={reload} />
+        {tab === 'points' && (
+          <>
+            <PointsReview key={month} month={month} onChanged={reload} />
+            <PointsEarned r={r} month={month} canEdit={canEdit} onAdd={() => setForm({})} onEdit={(l) => setForm({ item: l })} onDelete={delContribution} />
+          </>
+        )}
 
-        <div className="card">
-          <div className="card-pad card-head" style={{ marginBottom: 0 }}>
-            <div><h2>{t('Points earned')} · {monthName(month)}</h2>
-              <p>{t('From finalized events’ tasks, stock purchases and contributions outside events')}{r.pendingPoints ? ` · ${t('{n} more points on live events', { n: number(r.pendingPoints) })}` : ''}</p></div>
-            {canEdit && <button className="btn btn-sm" onClick={() => setForm({})}><IconPlus width="14" />{t('Add points')}</button>}
-          </div>
-          <div className="table-wrap">
-            {r.ledger.length ? (
-              <table>
-                <thead><tr><th className="hide-sm">{t('Date')}</th><th>{t('Person')}</th><th>{t('For')}</th><th className="hide-sm">{t('Activity')}</th><th className="hide-sm">{t('Task')}</th><th className="r">{t('Points')}</th>{canEdit && <th />}</tr></thead>
-                <tbody>
-                  {r.ledger.map((l) => (
-                    <tr key={`${l.source}-${l.id}`}>
-                      <td className="hide-sm">{date(l.date)}</td>
-                      <td>{l.person_name}{l.free ? <span className="badge status-completed" style={{ marginLeft: 6 }}>{t('free')}</span> : null}</td>
-                      <td className="cell-wrap">
-                        {l.event_id ? <Link to={`/events/${l.event_id}`}>{l.title}</Link> : l.title}
-                        <div className="row-sub show-sm">{date(l.date)}{l.activity_name ? ` · ${l.activity_name}` : ''}</div>
-                      </td>
-                      <td className="secondary hide-sm">{l.activity_name || '—'}</td>
-                      <td className="secondary hide-sm">{l.task ? `${TASK_LABELS[l.task]}${l.sharing > 1 ? ` (${t('shared by {n}', { n: l.sharing })})` : ''}` : l.source === 'purchase' ? (l.kind === 'merch' ? t('Bought partnership merchandise') : t('Bought items / prizes')) : l.source === 'sale' ? t('Sold stock (profit)') : t('Contribution')}</td>
-                      <td className="r"><strong>{number(l.points)}</strong></td>
-                      {canEdit && (
-                        <td className="r actions">
-                          {l.source === 'contribution' && (
-                            <>
-                              <button className="icon-btn" aria-label={t('Edit')} onClick={() => setForm({ item: l })}><IconEdit /></button>
-                              <button className="icon-btn" aria-label={t('Delete')} onClick={() => delContribution(l)}><IconTrash /></button>
-                            </>
-                          )}
-                        </td>
-                      )}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            ) : <div className="empty">{t('No points yet this month. Add who did each task on the events, or add points for other work.')}</div>}
-          </div>
-        </div>
-
-        <PayoutHistory version={version} onOpen={(m) => { setMonth(m); window.scrollTo({ top: 0, behavior: 'smooth' }); }} />
+        {tab === 'history' && <PayoutHistory version={version} onOpen={(m) => { setMonth(m); setTab('pay'); window.scrollTo({ top: 0, behavior: 'smooth' }); }} />}
       </div>
 
       {paying && <PayForm month={month} person={paying} onClose={() => setPaying(null)} onSaved={() => { setPaying(null); reload(); }} />}
