@@ -55,3 +55,14 @@ export function openVouchers(where = '1', params = []) {
     WHERE ${where} AND v.used_date IS NULL AND (v.expires IS NULL OR v.expires >= ?)`).get(...params, today());
   return { ...r, value: toRon(r.value) };
 }
+
+/** Value of unused vouchers each fund will pay: `general` (no sport, or not a sport) and `sports` { sportId: RON }. */
+export function openVoucherValueByFund() {
+  const rows = db.prepare(`SELECT CASE WHEN v.sport_id IS NULL OR t.is_sport = 0 THEN NULL ELSE v.sport_id END AS fund,
+      COALESCE(SUM(v.value), 0) AS value
+    FROM vouchers v LEFT JOIN event_types t ON t.id = v.sport_id
+    WHERE v.used_date IS NULL AND (v.expires IS NULL OR v.expires >= ?) GROUP BY fund`).all(today());
+  const r = { general: 0, sports: {} };
+  for (const x of rows) if (x.fund == null) r.general = toRon(x.value); else r.sports[x.fund] = toRon(x.value);
+  return r;
+}

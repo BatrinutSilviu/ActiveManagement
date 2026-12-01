@@ -26,6 +26,9 @@ router.post('/event-types', (req, res) => {
   res.json({ ok: true });
 });
 
+// Money was moved to or from the sport's fund: it must stay a sport (with a fund).
+const hasTransfers = (id) => !!db.prepare('SELECT 1 FROM fund_transfers WHERE sport_id = ?').get(id);
+
 // Name and the default prices new events of this sport start with.
 router.put('/event-types/:id', (req, res) => {
   const t = db.prepare('SELECT * FROM event_types WHERE id = ?').get(idParam(req));
@@ -40,6 +43,7 @@ router.put('/event-types/:id', (req, res) => {
   need(String(name).trim(), 'Name is required');
   need(Number(default_fee) >= 0 && Number(default_venue_fee) >= 0, 'Prices can’t be negative');
   need(Number(default_venue_fee) <= Number(default_fee), 'The venue’s part can’t be more than the full price');
+  need(is_sport || !hasTransfers(idParam(req)), 'Money was moved to or from this sport’s fund, so it stays a sport');
   tx(() => {
     db.prepare('UPDATE event_types SET name = ?, default_fee = ?, default_venue_fee = ?, is_sport = ?, points_factor = ?, duration = ?, color = ? WHERE id = ?')
       .run(String(name).trim(), toBani(default_fee), toBani(default_venue_fee), is_sport ? 1 : 0, Number(points_factor), duration, color?.toLowerCase() ?? null, idParam(req));
@@ -50,6 +54,7 @@ router.put('/event-types/:id', (req, res) => {
 
 router.delete('/event-types/:id', (req, res) => {
   need(!db.prepare('SELECT 1 FROM events WHERE type_id = ?').get(idParam(req)), 'This sport has events and cannot be deleted');
+  need(!hasTransfers(idParam(req)), 'Money was moved to or from this sport’s fund, so it cannot be deleted');
   db.prepare('DELETE FROM event_types WHERE id = ?').run(idParam(req));
   res.json({ ok: true });
 });

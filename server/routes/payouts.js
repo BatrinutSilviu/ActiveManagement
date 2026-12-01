@@ -28,8 +28,10 @@ router.post('/payouts/:month/apply', (req, res) => {
 // (only to `person_id`'s, when given).
 router.post('/payouts/:month/to-fund', (req, res) => {
   need(isMonth(req.params.month), 'Invalid month');
-  const personId = req.body?.person_id == null ? null : Number(req.body.person_id);
-  need(personId == null || Number.isInteger(personId), 'Invalid person');
+  // A person_id key always means one person: a null one (someone deleted from People) never means everyone.
+  const onePerson = req.body != null && 'person_id' in req.body;
+  const personId = onePerson ? Number(req.body.person_id) : null;
+  need(!onePerson || (req.body.person_id != null && Number.isInteger(personId)), 'Invalid person');
   const n = tx(() => applyPayouts(req.params.month, req.user.id, { toFund: true, personId }));
   need(n > 0, 'Nothing is owed for this month');
   res.json({ ok: true, people: n });

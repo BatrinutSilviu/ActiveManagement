@@ -11,6 +11,7 @@ import { BalanceLine, GroupedBars } from '../components/Charts.jsx';
 import { IconPlus, IconTrash, IconTrend, IconChevronLeft } from '../components/Icons.jsx';
 import StatusBadge from '../components/StatusBadge.jsx';
 import { t, tn } from '../i18n/index.js';
+import { TransferForm, TransfersCard } from './sports/TransferForm.jsx';
 
 const ymLabel = (ym) => `${MONTHS[Number(ym.slice(5, 7)) - 1]} ${ym.slice(2, 4)}`;
 
@@ -48,7 +49,7 @@ export function SportsList() {
             <div className={`sport-balance ${funds.general.balance < 0 ? 'neg' : ''}`}>{money0(funds.general.balance)}</div>
             <div className="muted" style={{ fontSize: 12.5 }}>{t('left to spend')}</div>
             <div className="progress" style={{ margin: '12px 0 8px' }}>
-              <div style={{ width: `${(() => { const g = funds.general, inn = g.starting + g.allocated + g.topups; return inn > 0 ? Math.min(g.reinvested / inn, 1) * 100 : 0; })()}%`, background: 'var(--reinvested)' }} />
+              <div style={{ width: `${(() => { const g = funds.general, inn = g.starting + g.allocated + g.topups + Math.max(g.moved, 0); return inn > 0 ? Math.min(g.reinvested / inn, 1) * 100 : 0; })()}%`, background: 'var(--reinvested)' }} />
             </div>
             <div className="sport-card-foot">
               <span>{t('{amount} added', { amount: money0(funds.general.allocated + funds.general.topups) })}</span>
@@ -56,7 +57,8 @@ export function SportsList() {
             </div>
           </button>
           {sorted.map((s) => {
-            const used = s.starting + s.allocated + s.topups > 0 ? Math.min(s.reinvested / (s.starting + s.allocated + s.topups), 1) : 0;
+            const inn = s.starting + s.allocated + s.topups + Math.max(s.moved, 0);
+            const used = inn > 0 ? Math.min(s.reinvested / inn, 1) : 0;
             return (
               <button className="card sport-card" key={s.id} onClick={() => navigate(`/sports/${s.id}`)}>
                 <div className="sport-card-top">
@@ -121,6 +123,7 @@ export function SportDetail() {
         </div>
         {canEdit && (
           <div className="page-actions">
+            {fund && <button className="btn" onClick={() => setForm({ kind: 'move' })}>{t('Move money')}</button>}
             <button className="btn" onClick={() => setForm({ kind: 'income' })}>{t('Add money')}</button>
             <button className="btn btn-primary" onClick={() => setForm({ kind: 'expense' })}><IconPlus width="16" />{t('Record reinvestment')}</button>
           </div>
@@ -129,7 +132,8 @@ export function SportDetail() {
 
       <div className="stack">
         <div className="grid grid-kpi">
-          <Kpi label={t('Left to reinvest')} hero value={money0(fund.balance)} sub={[fund.starting && t('incl. {amount} starting balance', { amount: money0(fund.starting) }), fund.pending ? t('{amount} pending from live events', { amount: signedMoney(fund.pending) }) : t('available now'),
+          <Kpi label={t('Left to reinvest')} hero value={money0(fund.balance)} sub={[fund.starting && t('incl. {amount} starting balance', { amount: money0(fund.starting) }),
+            fund.moved && t('{amount} moved with the general fund', { amount: signedMoney(fund.moved) }), fund.pending ? t('{amount} pending from live events', { amount: signedMoney(fund.pending) }) : t('available now'),
             r.openVouchers?.n > r.openVouchers?.pct && tn(r.openVouchers.n - r.openVouchers.pct, '{amount} in {n} unused voucher still to pay', '{amount} in {n} unused vouchers still to pay', { amount: money0(r.openVouchers.value) }),
             r.openVouchers?.pct && tn(r.openVouchers.pct, '{n} % off voucher not used yet', '{n} % off vouchers not used yet')].filter(Boolean).join(' · ')} />
           <Kpi label={t('Earned for the fund')} icon={IconTrend} tone="profit" value={money0(fund.allocated)} sub={tn(fund.events, 'from {n} finalized event', 'from {n} finalized events')} />
@@ -156,7 +160,7 @@ export function SportDetail() {
           <div className="card-pad card-head" style={{ marginBottom: 0 }}><h2>{t('Month by month')}</h2></div>
           <div className="table-wrap" style={{ maxHeight: 420 }}>
             <table>
-              <thead><tr><th>{t('Month')}</th><th className="r hide-sm">{t('Events')}</th><th className="r hide-sm">{t('Income')}</th><th className="r hide-sm">{t('Profit')}</th><th className="r">{t('Added to fund')}</th><th className="r">{t('Reinvested')}</th><th className="r">{t('Balance')}</th></tr></thead>
+              <thead><tr><th>{t('Month')}</th><th className="r hide-sm">{t('Events')}</th><th className="r hide-sm">{t('Income')}</th><th className="r hide-sm">{t('Profit')}</th><th className="r">{t('Added to fund')}</th><th className="r hide-sm">{t('Moved')}</th><th className="r">{t('Reinvested')}</th><th className="r">{t('Balance')}</th></tr></thead>
               <tbody>
                 {[...months].reverse().map((m) => (
                   <tr key={m.month}>
@@ -165,6 +169,7 @@ export function SportDetail() {
                     <td className="r hide-sm">{money0(m.income)}</td>
                     <td className={`r hide-sm ${m.profit < 0 ? 'neg' : ''}`}>{signedMoney(m.profit)}</td>
                     <td className="r">{money0(m.allocated + m.topups)}</td>
+                    <td className="r hide-sm">{m.moved ? signedMoney(m.moved) : '—'}</td>
                     <td className="r">{m.reinvested ? `−${money0(m.reinvested)}` : '—'}</td>
                     <td className={`r ${m.balance < 0 ? 'neg' : ''}`}><strong>{money0(m.balance)}</strong></td>
                   </tr>
@@ -214,6 +219,8 @@ export function SportDetail() {
           </div>
         </div>
 
+        <TransfersCard rows={r.transfers} canEdit={canEdit} onChanged={reload} />
+
         <div className="card">
           <div className="card-pad card-head" style={{ marginBottom: 0 }}><h2>{t('Events')}</h2></div>
           <div className="table-wrap" style={{ maxHeight: 480 }}>
@@ -240,10 +247,11 @@ export function SportDetail() {
         </div>
       </div>
 
-      {form && (
+      {form && form.kind !== 'move' && (
         <TxForm tx={form.tx} fund={Number(id)} part={form.part} defaultKind={form.kind || 'expense'}
           onClose={() => setForm(null)} onSaved={() => { setForm(null); reload(); }} />
       )}
+      {form?.kind === 'move' && <TransferForm sport={sport} onClose={() => setForm(null)} onSaved={() => { setForm(null); reload(); }} />}
     </div>
   );
 }
@@ -278,6 +286,7 @@ export function GeneralFundDetail() {
         </div>
         {canEdit && (
           <div className="page-actions">
+            <button className="btn" onClick={() => setForm({ kind: 'move' })}>{t('Move money')}</button>
             <button className="btn" onClick={() => setForm({ kind: 'income' })}>{t('Add money')}</button>
             <button className="btn btn-primary" onClick={() => setForm({ kind: 'expense' })}><IconPlus width="16" />{t('Record spending')}</button>
           </div>
@@ -287,6 +296,7 @@ export function GeneralFundDetail() {
       <div className="stack">
         <div className="grid grid-kpi">
           <Kpi label={t('Left to spend')} hero value={money0(fund.balance)} sub={[fund.starting && t('incl. {amount} starting balance', { amount: money0(fund.starting) }),
+            fund.moved && t('{amount} moved with the sport funds', { amount: signedMoney(fund.moved) }),
             fund.pending ? t('{amount} pending from live events', { amount: signedMoney(fund.pending) }) : t('available now'),
             v?.n > v?.pct && tn(v.n - v.pct, '{amount} in {n} unused voucher still to pay', '{amount} in {n} unused vouchers still to pay', { amount: money0(v.value) })].filter(Boolean).join(' · ')} />
           <Kpi label={t('Earned from events')} icon={IconTrend} tone="profit" value={money0(fund.allocated - fromPayouts)} sub={tn(fund.events, 'from {n} finalized event', 'from {n} finalized events')} />
@@ -316,7 +326,7 @@ export function GeneralFundDetail() {
           <div className="table-wrap" style={{ maxHeight: 420 }}>
             <table>
               <thead><tr><th>{t('Month')}</th><th className="r hide-sm">{t('Events')}</th><th className="r">{t('From events')}</th><th className="r hide-sm">{t('Donations & payouts')}</th>
-                <th className="r">{t('Spent')}</th><th className="r hide-sm">{t('Discounts')}</th><th className="r">{t('Balance')}</th></tr></thead>
+                <th className="r hide-sm">{t('Moved')}</th><th className="r">{t('Spent')}</th><th className="r hide-sm">{t('Discounts')}</th><th className="r">{t('Balance')}</th></tr></thead>
               <tbody>
                 {[...months].reverse().map((m) => (
                   <tr key={m.month}>
@@ -324,6 +334,7 @@ export function GeneralFundDetail() {
                     <td className="r hide-sm">{m.events}</td>
                     <td className="r">{money0(m.allocated)}</td>
                     <td className="r hide-sm">{m.topups + m.payouts ? money0(m.topups + m.payouts) : '—'}</td>
+                    <td className="r hide-sm">{m.moved ? signedMoney(m.moved) : '—'}</td>
                     <td className="r">{m.spent ? `−${money0(m.spent)}` : '—'}</td>
                     <td className="r hide-sm">{m.discounts ? `−${money0(m.discounts)}` : '—'}</td>
                     <td className={`r ${m.balance < 0 ? 'neg' : ''}`}><strong>{money0(m.balance)}</strong></td>
@@ -341,6 +352,8 @@ export function GeneralFundDetail() {
               empty={t('Nothing spent from the general fund yet. Record a purchase with “Record spending”.')} />
           </div>
         </div>
+
+        <TransfersCard rows={r.transfers} general canEdit={canEdit} onChanged={reload} />
 
         {r.payouts.length > 0 && (
           <div className="card">
@@ -390,10 +403,11 @@ export function GeneralFundDetail() {
         </div>
       </div>
 
-      {form && (
+      {form && form.kind !== 'move' && (
         <TxForm tx={form.tx} fund="general" defaultKind={form.kind || 'expense'}
           onClose={() => setForm(null)} onSaved={() => { setForm(null); reload(); }} />
       )}
+      {form?.kind === 'move' && <TransferForm onClose={() => setForm(null)} onSaved={() => { setForm(null); reload(); }} />}
     </div>
   );
 }

@@ -383,13 +383,26 @@ export function loadFundTx(where = '', params = []) {
     WHERE t.event_id IS NULL ${where} ORDER BY t.date`).all(...params).map((t) => ({ ...t, amount: toRon(t.amount) }));
 }
 
+// What a move between funds does to the sport's fund: + when it goes to the sport, − when it leaves it.
+// The general fund gets the opposite.
+const toSportSql = "CASE f.direction WHEN 'to_sport' THEN f.amount ELSE -f.amount END";
+
+/** Money moved between the general fund and a sport's fund, oldest first; `toSport` is the signed amount (above). */
+export function loadTransfers(where = '', params = []) {
+  return db.prepare(`SELECT f.*, ${toSportSql} AS toSport, et.name AS sport_name, u.name AS created_by_name FROM fund_transfers f
+    JOIN event_types et ON et.id = f.sport_id LEFT JOIN users u ON u.id = f.created_by
+    ${where} ORDER BY f.date, f.id`).all(...params).map((t) => ({ ...t, amount: toRon(t.amount), toSport: toRon(t.toSport) }));
+}
+
 const sports = () => db.prepare('SELECT id, name, is_sport FROM event_types ORDER BY name').all();
 // reinvested = everything spent from the fund; for the general fund that includes event discounts (discounts).
-const blankFund = () => ({ starting: 0, allocated: 0, topups: 0, reinvested: 0, discounts: 0, balance: 0, pending: 0, events: 0 });
+// moved: net money moved in (+) or out (−) between this fund and another (fund_transfers) — not earned or spent.
+const FUND_SUMS = ['starting', 'allocated', 'topups', 'moved', 'reinvested', 'discounts', 'pending'];
+const blankFund = () => ({ ...Object.fromEntries(FUND_SUMS.map((k) => [k, 0])), balance: 0, events: 0 });
 
 function finishFund(f) {
-  for (const k of ['starting', 'allocated', 'topups', 'reinvested', 'discounts', 'pending']) f[k] = r2(f[k]);
-  f.balance = r2(f.starting + f.allocated + f.topups - f.reinvested);
+  for (const k of FUND_SUMS) f[k] = r2(f[k]);
+  f.balance = r2(f.starting + f.allocated + f.topups + f.moved - f.reinvested);
   return f;
 }
 
@@ -422,12 +435,17 @@ export function computeFunds() {
     if (t.kind === 'expense') f.reinvested += t.amount;
     else f.topups += t.amount;
   }
+  for (const m of db.prepare(`SELECT f.sport_id, SUM(${toSportSql}) AS s FROM fund_transfers f GROUP BY f.sport_id`).all()) {
+    const s = bySport.get(m.sport_id);
+    if (!s) continue;
+    s.moved += toRon(m.s); general.moved -= toRon(m.s);
+  }
   const list = [...bySport.values()].filter((s) => s.is_sport).map(({ is_sport, ...f }) => finishFund(f));
   return {
     general: finishFund(general),
     sports: list,
     sportsTotal: finishFund(list.reduce((a, s) => {
-      for (const k of ['starting', 'allocated', 'topups', 'reinvested', 'discounts', 'pending', 'events']) a[k] += s[k];
+      for (const k of [...FUND_SUMS, 'events']) a[k] += s[k];
       return a;
     }, blankFund())),
   };
@@ -573,8 +591,9 @@ export function computeSport(id) {
   if (!sport) return null;
   const events = loadEvents("WHERE e.type_id = ? AND e.status != 'cancelled'", [id], 'ORDER BY e.date DESC');
   const fundTx = loadFundTx('AND t.fund_sport_id = ?', [id]).reverse();
+  const transfers = loadTransfers('WHERE f.sport_id = ?', [id]);
   const byMonth = new Map();
-  const month = (ym) => byMonth.get(ym) || byMonth.set(ym, { month: ym, allocated: 0, reinvested: 0, topups: 0, profit: 0, income: 0, events: 0 }).get(ym);
+  const month = (ym) => byMonth.get(ym) || byMonth.set(ym, { month: ym, allocated: 0, reinvested: 0, topups: 0, moved: 0, profit: 0, income: 0, events: 0 }).get(ym);
   for (const e of events) {
     if (e.status !== FINALIZED) continue;
     const m = month(e.date.slice(0, 7));
@@ -584,10 +603,11 @@ export function computeSport(id) {
     const m = month(t.date.slice(0, 7));
     if (t.kind === 'expense') m.reinvested += t.amount; else m.topups += t.amount;
   }
+  for (const t of transfers) month(t.date.slice(0, 7)).moved += t.toSport;
   let running = Number(getStartingBalance().sports[id]) || 0; // what this sport's fund started with
   const months = [...byMonth.values()].sort((a, b) => a.month.localeCompare(b.month)).map((m) => {
-    for (const k of ['allocated', 'reinvested', 'topups', 'profit', 'income']) m[k] = r2(m[k]);
-    running += m.allocated + m.topups - m.reinvested;
+    for (const k of ['allocated', 'reinvested', 'topups', 'moved', 'profit', 'income']) m[k] = r2(m[k]);
+    running += m.allocated + m.topups + m.moved - m.reinvested;
     return { ...m, balance: r2(running) };
   });
   const fund = computeFunds().sports.find((s) => s.id === Number(id));
@@ -597,7 +617,7 @@ export function computeSport(id) {
     const sum = (k) => sumBy(own.filter((t) => t.kind === k), (t) => t.amount);
     return { ...p, spent: sum('expense'), added: sum('income'), count: own.length };
   });
-  return { sport, fund, months, events, fundTx, parts };
+  return { sport, fund, months, events, fundTx, parts, transfers: transfers.reverse() };
 }
 
 /**
@@ -611,8 +631,9 @@ export function computeGeneral() {
   const fundTx = loadFundTx('AND t.fund_sport_id IS NULL').reverse();
   const payouts = db.prepare(`SELECT month, paid_at, SUM(amount) AS amount, COUNT(*) AS people FROM payouts
     WHERE to_fund = 1 GROUP BY month, paid_at ORDER BY paid_at DESC, month DESC`).all().map((p) => ({ ...p, amount: toRon(p.amount) }));
+  const transfers = loadTransfers();
   const byMonth = new Map();
-  const month = (ym) => byMonth.get(ym) || byMonth.set(ym, { month: ym, allocated: 0, payouts: 0, topups: 0, spent: 0, discounts: 0, events: 0 }).get(ym);
+  const month = (ym) => byMonth.get(ym) || byMonth.set(ym, { month: ym, allocated: 0, payouts: 0, topups: 0, moved: 0, spent: 0, discounts: 0, events: 0 }).get(ym);
   for (const e of events) {
     if (e.status !== FINALIZED) continue;
     const m = month(e.date.slice(0, 7));
@@ -623,14 +644,15 @@ export function computeGeneral() {
     const m = month(t.date.slice(0, 7));
     if (t.kind === 'expense') m.spent += t.amount; else m.topups += t.amount;
   }
+  for (const t of transfers) month(t.date.slice(0, 7)).moved -= t.toSport;
   const fund = computeFunds().general;
   let running = fund.starting;
   const months = [...byMonth.values()].sort((a, b) => a.month.localeCompare(b.month)).map((m) => {
-    for (const k of ['allocated', 'payouts', 'topups', 'spent', 'discounts']) m[k] = r2(m[k]);
-    running += m.allocated + m.payouts + m.topups - m.spent - m.discounts;
+    for (const k of ['allocated', 'payouts', 'topups', 'moved', 'spent', 'discounts']) m[k] = r2(m[k]);
+    running += m.allocated + m.payouts + m.topups + m.moved - m.spent - m.discounts;
     return { ...m, added: r2(m.allocated + m.payouts + m.topups), reinvested: r2(m.spent + m.discounts), balance: r2(running) };
   });
-  return { fund, months, events, fundTx, payouts };
+  return { fund, months, events, fundTx, payouts, transfers: transfers.reverse() };
 }
 
 /** Months that have payouts due or sent, with what is still owed for each. */

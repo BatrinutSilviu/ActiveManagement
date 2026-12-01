@@ -50,6 +50,11 @@ export default function Payouts() {
     await api.post(`/payouts/${month}/to-fund`);
     reload();
   };
+  const personToFund = async (p) => {
+    if (!window.confirm(t('Give {name}’s {amount} for {month} to the general community fund instead of paying it?', { name: p.name, amount: money(p.owed), month: monthName(month) }))) return;
+    try { await api.post(`/payouts/${month}/to-fund`, { person_id: p.id }); } catch (e) { window.alert(e.message); }
+    reload();
+  };
   const undoPaid = async (p) => {
     if (!window.confirm(t('Undo the payments recorded to {name} for {month}? They’ll show as unpaid again (awards stay).', { name: p.name, month: monthName(month) }))) return;
     await api.del(`/payouts/${month}?person=${p.id}`);
@@ -186,6 +191,10 @@ export default function Payouts() {
                               {p.owed >= 0.01 && (
                                 <button className="btn btn-sm btn-primary" onClick={() => setPaying(p)}>
                                   {Math.abs(p.paid) >= 0.01 ? t('Pay rest') : t('Mark paid')}</button>
+                              )}
+                              {p.owed >= 0.01 && p.id != null && (
+                                <button className="btn btn-sm" style={{ marginLeft: 6 }} onClick={() => personToFund(p)}
+                                  title={t('Not paid to {name}: what they’re still owed goes to the general community fund', { name: p.name })}>{t('To general fund')}</button>
                               )}
                               {Math.abs(p.paid) >= 0.01 && <button className="btn btn-sm" style={{ marginLeft: 6 }} onClick={() => undoPaid(p)}>{t('Undo')}</button>}
                             </td>

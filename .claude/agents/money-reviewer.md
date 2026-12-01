@@ -128,13 +128,18 @@ this file gets updated. If neither explains the difference, report it as a possi
   purpose.
 - Payouts are per person per month. What was already sent is kept; a later change shows as a
   difference to pay or as overpaid, never by rewriting what was paid. "To fund" sends what's still owed
-  to the general fund. A payout form submission is idempotent (`requestId`): a double click records
+  to the general fund (everyone's, or one person's from their row; a null person id never means everyone). A payout form submission is idempotent (`requestId`): a double click records
   nothing twice.
 - Awards (money or a benefit) come off the person's payout **and** their points for that month. Cash
   awards leave the fund; a benefit's value goes to the general fund.
-- Development points: **1 point per hour** of programming, from git commits, weekly; one timeline across
+- Moving money between funds (`fund_transfers`, user decisions 2026-12-01): only general ↔ a sport's fund.
+  A move only changes which fund holds the money: never income, spending, profit, payouts or cash, and the
+  total of all funds stays the same. A move, and undoing one, can't take more than the giving fund's
+  balance **today** minus the value of its unused (fixed-value) vouchers; backdated moves may make an old
+  month's running balance dip (accepted). A sport with moves can't be deleted or stop being a sport.
+- Development points: **the rate set in Settings** (1.5 points per hour since 2026-11-27) of programming, from git commits, weekly; one timeline across
   repos; a gap ≤ 120 min counts, a new session counts 30 min; closed months never change. Don't accept a
-  change to the rate.
+  change to the rate in code.
 
 **Assumptions not confirmed by the client.** Flag any change that builds further on these: losses are
 split the same way as profit; the points pool is monthly across all the month's events; non-event

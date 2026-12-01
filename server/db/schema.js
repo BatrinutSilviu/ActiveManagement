@@ -688,6 +688,20 @@ if (!columns('payouts').includes('request_id')) {
 // a benefit's value (to_fund = 1) goes to the general fund, which pays for the benefit.
 if (!columns('payouts').includes('award')) db.exec('ALTER TABLE payouts ADD COLUMN award TEXT');
 
+// Money moved between the general fund and a sport's fund (either way). It only changes which fund holds the
+// money: not income or spending, not profit, not the money in the account. A sport with moves can't be deleted.
+db.exec(`CREATE TABLE IF NOT EXISTS fund_transfers (
+  id INTEGER PRIMARY KEY,
+  date TEXT NOT NULL,
+  sport_id INTEGER NOT NULL REFERENCES event_types(id),
+  direction TEXT NOT NULL CHECK (direction IN ('to_general', 'to_sport')),
+  amount INTEGER NOT NULL CHECK (amount > 0), -- bani
+  note TEXT,
+  created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS fund_transfers_sport ON fund_transfers (sport_id);`);
+
 // Edit forms send a whole event / transaction back. `version` goes up on every change to what those forms
 // edit (by anyone: another admin, a push from the padel or hikes app, a script), so a form opened before that
 // change is refused (409) instead of silently writing the old values back over it. Triggers, so no writer can forget.

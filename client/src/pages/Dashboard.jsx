@@ -74,7 +74,7 @@ function FundsSection() {
   if (!f) return null;
   const s = f.split;
   const community = 100 - s.foundersStandard - s.foundersPoints;
-  const items = [...f.sports].filter((x) => x.starting || x.allocated || x.reinvested || x.topups).sort((a, b) => b.balance - a.balance)
+  const items = [...f.sports].filter((x) => x.starting || x.allocated || x.reinvested || x.topups || x.moved).sort((a, b) => b.balance - a.balance)
     .map((x) => ({ id: x.id, name: x.name, value: x.balance, sub: t('{allocated} allocated · {reinvested} reinvested', { allocated: money0(x.allocated), reinvested: money0(x.reinvested) }) }));
   const pending = f.general.pending + f.sportsTotal.pending;
 
@@ -86,9 +86,9 @@ function FundsSection() {
       </div>
       <div className="grid grid-kpi">
         <Kpi label={t('General community fund')} hero value={money0(f.general.balance)}
-          sub={`${f.general.starting ? `${t('{amount} starting', { amount: money0(f.general.starting) })} · ` : ''}${t('{amount} from events', { amount: money0(f.general.allocated) })}${f.general.topups ? ` · ${t('+{amount} donations', { amount: money0(f.general.topups) })}` : ''} · ${t('−{amount} spent', { amount: money0(f.general.reinvested) })}${f.general.discounts ? ` (${t('incl. {amount} event discounts', { amount: money0(f.general.discounts) })})` : ''}`} />
+          sub={`${f.general.starting ? `${t('{amount} starting', { amount: money0(f.general.starting) })} · ` : ''}${t('{amount} from events', { amount: money0(f.general.allocated) })}${f.general.topups ? ` · ${t('+{amount} donations', { amount: money0(f.general.topups) })}` : ''}${f.general.moved ? ` · ${t('{amount} moved with the sport funds', { amount: signedMoney(f.general.moved) })}` : ''} · ${t('−{amount} spent', { amount: money0(f.general.reinvested) })}${f.general.discounts ? ` (${t('incl. {amount} event discounts', { amount: money0(f.general.discounts) })})` : ''}`} />
         <Kpi label={t('All sport funds')} icon={IconTrend} tone="profit" value={money0(f.sportsTotal.balance)}
-          sub={`${f.sportsTotal.starting ? `${t('{amount} starting', { amount: money0(f.sportsTotal.starting) })} · ` : ''}${t('{allocated} allocated · −{reinvested} reinvested', { allocated: money0(f.sportsTotal.allocated), reinvested: money0(f.sportsTotal.reinvested) })}`} />
+          sub={`${f.sportsTotal.starting ? `${t('{amount} starting', { amount: money0(f.sportsTotal.starting) })} · ` : ''}${t('{allocated} allocated · −{reinvested} reinvested', { allocated: money0(f.sportsTotal.allocated), reinvested: money0(f.sportsTotal.reinvested) })}${f.sportsTotal.moved ? ` · ${t('{amount} moved with the general fund', { amount: signedMoney(f.sportsTotal.moved) })}` : ''}`} />
         <Kpi label={t('Reinvested to date')} value={money0(f.general.reinvested + f.sportsTotal.reinvested)}
           sub={t('{sports} in sports · {general} general', { sports: money0(f.sportsTotal.reinvested), general: money0(f.general.reinvested) })} />
         <Kpi label={t('Pending from live events')} value={signedMoney(pending)}
