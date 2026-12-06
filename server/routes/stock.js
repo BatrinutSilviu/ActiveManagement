@@ -2,7 +2,7 @@
 import express from 'express';
 import { db, tx } from '../db.js';
 import { r2, toBani, toRon } from '../domain/money.js';
-import { deleteSale, ensureStockCategories, movePurchaseFunds, needFounder, purchaseFund, recordPurchase, recordSale, stockSalesReady } from '../domain/stock.js';
+import { deleteSale, ensureStockCategories, logStock, movePurchaseFunds, needFounder, purchaseFund, recordPurchase, recordSale, stockSalesReady } from '../domain/stock.js';
 import { purchaseLines, saleLines } from '../finance.js';
 import { httpError, idParam, need } from '../http.js';
 
@@ -89,6 +89,7 @@ router.post('/stock/items', (req, res) => {
       needFounder(req.body.person_id);
       db.prepare('INSERT INTO stock_holdings (item_id, person_id, qty) VALUES (?, ?, ?)').run(id, Number(req.body.person_id), Number(req.body.qty));
       if (req.body.purchase) recordPurchase(id, req.body.person_id, req.body.qty, req.body, req.user.id);
+      logStock({ kind: req.body.purchase ? 'bought' : 'added', itemId: id, to: req.body.person_id, qty: req.body.qty, note: req.body.note, userId: req.user.id });
     }
     return { id };
   });
@@ -118,6 +119,10 @@ router.post('/stock/items/move', (req, res) => {
 router.delete('/stock/items/:id', (req, res) => {
   need(!db.prepare('SELECT 1 FROM event_stock WHERE item_id = ?').get(idParam(req)), 'This item was used at events and cannot be deleted');
   tx(() => {
+    // What its holders still had leaves with it (noted in the history, which keeps the product's name).
+    for (const h of db.prepare('SELECT person_id, qty FROM stock_holdings WHERE item_id = ? AND qty != 0').all(idParam(req))) {
+      logStock({ kind: 'edited', itemId: idParam(req), from: h.person_id, qty: h.qty, detail: 'deleted', userId: req.user.id });
+    }
     // Its purchases and sales go too, and with them the money they took from or brought into the fund.
     db.prepare(`DELETE FROM transactions WHERE id IN (SELECT transaction_id FROM stock_purchases WHERE item_id = ?
       UNION SELECT transaction_id FROM stock_sales WHERE item_id = ?)`).run(idParam(req), idParam(req));
@@ -145,7 +150,8 @@ router.delete('/stock/purchases/:id', (req, res) => {
   const p = db.prepare('SELECT * FROM stock_purchases WHERE id = ?').get(idParam(req));
   need(p, 'Purchase not found');
   tx(() => {
-    if (p.holder_id) db.prepare('UPDATE stock_holdings SET qty = MAX(qty - ?, 0) WHERE item_id = ? AND person_id = ?').run(p.qty, p.item_id, p.holder_id);
+    const taken = p.holder_id ? takeBack(p.item_id, p.holder_id, p.qty) : 0;
+    if (taken) logStock({ kind: 'purchase_undone', itemId: p.item_id, from: p.holder_id, qty: taken, userId: req.user.id });
     if (p.transaction_id) db.prepare('DELETE FROM transactions WHERE id = ?').run(p.transaction_id);
     db.prepare('DELETE FROM stock_purchases WHERE id = ?').run(p.id);
   });
@@ -161,7 +167,10 @@ router.post('/stock/purchases/:id/not-bought', (req, res) => {
   const from = req.body.from ? Number(req.body.from) : null;
   need(!from || from !== p.holder_id, 'Choose someone other than who keeps it');
   tx(() => {
-    if (from) db.prepare('UPDATE stock_holdings SET qty = MAX(qty - ?, 0) WHERE item_id = ? AND person_id = ?').run(p.qty, p.item_id, from);
+    const taken = from ? takeBack(p.item_id, from, p.qty) : 0;
+    // The holder keeps it: from whoever passed it on (as a move), or the counts were already right.
+    logStock({ kind: 'not_bought', itemId: p.item_id, from: taken ? from : null, to: p.holder_id, qty: taken || null,
+      detail: taken ? null : 'counts kept', userId: req.user.id });
     if (p.transaction_id) db.prepare('DELETE FROM transactions WHERE id = ?').run(p.transaction_id);
     db.prepare('DELETE FROM stock_purchases WHERE id = ?').run(p.id);
   });
@@ -175,7 +184,7 @@ router.get('/stock/sales', (req, res) => res.json(saleLines()));
 router.post('/stock/sales', (req, res) => res.json({ id: tx(() => recordSale(req.body, req.user.id)) }));
 
 router.delete('/stock/sales/:id', (req, res) => {
-  tx(() => deleteSale(idParam(req)));
+  tx(() => deleteSale(idParam(req), req.user.id));
   res.json({ ok: true });
 });
 
@@ -192,20 +201,74 @@ router.put('/stock/holdings', (req, res) => {
     db.prepare(`INSERT INTO stock_holdings (item_id, person_id, qty) VALUES (?, ?, ?)
       ON CONFLICT(item_id, person_id) DO UPDATE SET qty = excluded.qty`).run(item_id, person_id, next);
     if (req.body.purchase) recordPurchase(item_id, person_id, qty, req.body, req.user.id);
+    if (next !== cur) {
+      logStock({ kind: req.body.purchase ? 'bought' : mode === 'add' ? 'added' : 'edited', itemId: item_id, to: person_id, qty: next - cur,
+        detail: mode === 'set' ? `${cur} → ${next}` : null, note: req.body.note, userId: req.user.id });
+    }
   });
   res.json({ qty: next });
 });
+
+/** Takes up to `qty` back from a holder (as much as they still hold); returns how much was taken. */
+function takeBack(itemId, personId, qty) {
+  const held = db.prepare('SELECT qty FROM stock_holdings WHERE item_id = ? AND person_id = ?').get(itemId, personId)?.qty || 0;
+  const taken = Math.min(held, Number(qty));
+  if (taken > 0) db.prepare('UPDATE stock_holdings SET qty = qty - ? WHERE item_id = ? AND person_id = ?').run(taken, itemId, personId);
+  return Math.max(taken, 0);
+}
+
+/** Moves a quantity from one founder to another (no money); refused when the giver holds less. */
+function move(itemId, from, to, qty) {
+  const cur = db.prepare('SELECT qty FROM stock_holdings WHERE item_id = ? AND person_id = ?').get(itemId, from)?.qty || 0;
+  need(cur >= Number(qty), `Only ${cur} available to move`);
+  db.prepare('UPDATE stock_holdings SET qty = qty - ? WHERE item_id = ? AND person_id = ?').run(Number(qty), itemId, from);
+  db.prepare(`INSERT INTO stock_holdings (item_id, person_id, qty) VALUES (?, ?, ?)
+    ON CONFLICT(item_id, person_id) DO UPDATE SET qty = qty + excluded.qty`).run(itemId, to, Number(qty));
+}
 
 router.post('/stock/transfer', (req, res) => {
   const { item_id, from, to, qty } = req.body;
   need(item_id && from && to && from !== to && Number(qty) > 0, 'Choose an item, two different people and a quantity');
   needFounder(to);
   tx(() => {
-    const cur = db.prepare('SELECT qty FROM stock_holdings WHERE item_id = ? AND person_id = ?').get(item_id, from)?.qty || 0;
-    need(cur >= Number(qty), `Only ${cur} available to move`);
-    db.prepare('UPDATE stock_holdings SET qty = qty - ? WHERE item_id = ? AND person_id = ?').run(Number(qty), item_id, from);
-    db.prepare(`INSERT INTO stock_holdings (item_id, person_id, qty) VALUES (?, ?, ?)
-      ON CONFLICT(item_id, person_id) DO UPDATE SET qty = qty + excluded.qty`).run(item_id, to, Number(qty));
+    move(item_id, from, to, qty);
+    logStock({ kind: 'moved', itemId: item_id, from, to, qty, note: req.body.note, userId: req.user.id });
+  });
+  res.json({ ok: true });
+});
+
+/* ---------------------------------------------------------------- history */
+
+// Kinds the History tab filters by.
+const KIND_GROUPS = {
+  moves: ['moved'], edits: ['edited', 'added'], purchases: ['bought', 'purchase_undone', 'not_bought'],
+  sales: ['sold', 'sale_undone'], events: ['event_used', 'event_returned'], equipment: ['equipment'],
+};
+
+// Newest first, 50 at a time (`before`: the last id already shown).
+router.get('/stock/history', (req, res) => {
+  const where = [], args = [];
+  const item = Number(req.query.item_id), person = Number(req.query.person_id), before = Number(req.query.before);
+  if (item) { where.push('m.item_id = ?'); args.push(item); }
+  if (person) { where.push('(m.from_id = ? OR m.to_id = ?)'); args.push(person, person); }
+  const kinds = KIND_GROUPS[req.query.kind];
+  if (kinds) { where.push(`m.kind IN (${kinds.map(() => '?').join(',')})`); args.push(...kinds); }
+  if (before) { where.push('m.id < ?'); args.push(before); }
+  const rows = db.prepare(`SELECT m.*, u.name AS by_name, EXISTS (SELECT 1 FROM stock_moves x WHERE x.undo_of = m.id) AS undone
+    FROM stock_moves m LEFT JOIN users u ON u.id = m.created_by ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
+    ORDER BY m.id DESC LIMIT 51`).all(...args);
+  res.json({ rows: rows.slice(0, 50).map((r) => ({ ...r, undone: !!r.undone })), more: rows.length > 50 });
+});
+
+// Undoing a move: it goes back to whoever gave it, if the receiver still holds it. Both rows stay in the history.
+router.post('/stock/history/:id/undo', (req, res) => {
+  tx(() => {
+    const m = db.prepare('SELECT * FROM stock_moves WHERE id = ?').get(idParam(req));
+    need(m?.kind === 'moved' && !m.undo_of && m.item_id && m.from_id && m.to_id, 'Only a move between two people can be undone');
+    need(!db.prepare('SELECT 1 FROM stock_moves WHERE undo_of = ?').get(m.id), 'This move was already undone');
+    needFounder(m.from_id);
+    move(m.item_id, m.to_id, m.from_id, m.qty);
+    logStock({ kind: 'moved', itemId: m.item_id, from: m.to_id, to: m.from_id, qty: m.qty, undoOf: m.id, userId: req.user.id });
   });
   res.json({ ok: true });
 });

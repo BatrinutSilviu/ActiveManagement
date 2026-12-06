@@ -1,7 +1,7 @@
 // Products from stock used at an event (see domain/stock.js).
 import express from 'express';
 import { db, tx } from '../db.js';
-import { keptValue, returnStock, takeStock } from '../domain/stock.js';
+import { keptValue, returnStock, takeStock, useStock } from '../domain/stock.js';
 import { idParam, need } from '../http.js';
 
 export const router = express.Router({ caseSensitive: true });
@@ -16,7 +16,7 @@ router.post('/events/:id/stock', (req, res) => {
     const item = db.prepare('SELECT * FROM stock_items WHERE id = ?').get(item_id);
     need(item, 'Product not found');
     takeStock(item, person_id, qty);
-    if (kept === 0) db.prepare('UPDATE stock_holdings SET qty = qty - ? WHERE item_id = ? AND person_id = ?').run(Number(qty), item_id, person_id);
+    if (kept === 0) useStock({ item_id, person_id, qty, event_id: idParam(req) }, req.user.id);
     db.prepare('INSERT INTO event_stock (event_id, item_id, person_id, qty, unit_price, kept) VALUES (?, ?, ?, ?, ?, ?)')
       .run(idParam(req), item_id, person_id, Number(qty), item.unit_price, kept);
   });
@@ -32,8 +32,8 @@ router.put('/event-stock/:id', (req, res) => {
     const wasInStock = s.kept !== 0, inStock = kept !== 0;
     if (wasInStock && !inStock && s.person_id) {
       takeStock(db.prepare('SELECT * FROM stock_items WHERE id = ?').get(s.item_id), s.person_id, s.qty);
-      db.prepare('UPDATE stock_holdings SET qty = qty - ? WHERE item_id = ? AND person_id = ?').run(s.qty, s.item_id, s.person_id);
-    } else if (!wasInStock && inStock) returnStock({ ...s, kept: 0 });
+      useStock(s, req.user.id);
+    } else if (!wasInStock && inStock) returnStock({ ...s, kept: 0 }, { kind: 'event_returned', userId: req.user.id });
     db.prepare('UPDATE event_stock SET kept = ? WHERE id = ?').run(kept, s.id);
   });
   res.json({ ok: true });
@@ -43,7 +43,7 @@ router.delete('/event-stock/:id', (req, res) => {
   tx(() => {
     const s = db.prepare('SELECT * FROM event_stock WHERE id = ?').get(idParam(req));
     if (!s) return;
-    returnStock(s);
+    returnStock(s, { kind: 'event_returned', userId: req.user.id });
     db.prepare('DELETE FROM event_stock WHERE id = ?').run(s.id);
   });
   res.json({ ok: true });

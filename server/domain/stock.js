@@ -1,6 +1,6 @@
 // Stock: products the community buys and uses up at events, held by founders.
 import { columns, db } from '../db/connection.js';
-import { isDate, need, today } from '../http.js';
+import { isDate, localDay, need, today } from '../http.js';
 import { toBani } from './money.js';
 import { featureOn } from './business.js';
 
@@ -104,8 +104,59 @@ export function stockSalesReady() {
     created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   )`);
+  // The history of who holds what (see logStock below).
+  db.exec(`CREATE TABLE IF NOT EXISTS stock_moves (
+    id INTEGER PRIMARY KEY,
+    date TEXT NOT NULL,
+    kind TEXT NOT NULL,                                                   -- STOCK_MOVE_KINDS
+    item_id INTEGER REFERENCES stock_items(id) ON DELETE SET NULL,        -- a product, or…
+    equipment_id INTEGER REFERENCES equipment(id) ON DELETE SET NULL,     -- …an equipment item
+    item_name TEXT NOT NULL,                                              -- kept, so the history outlives the product
+    unit TEXT,
+    from_id INTEGER REFERENCES people(id) ON DELETE SET NULL,             -- who gave it up (NULL: nobody / storage)
+    from_name TEXT,
+    to_id INTEGER REFERENCES people(id) ON DELETE SET NULL,               -- who got it (NULL: nobody / storage)
+    to_name TEXT,
+    qty REAL,
+    detail TEXT,                                                          -- e.g. "12 → 8", "good → worn", the event's name
+    note TEXT,
+    event_id INTEGER REFERENCES events(id) ON DELETE SET NULL,
+    undo_of INTEGER REFERENCES stock_moves(id) ON DELETE SET NULL,        -- this row undoes that move
+    created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+  CREATE INDEX IF NOT EXISTS stock_moves_item ON stock_moves (item_id);
+  CREATE INDEX IF NOT EXISTS stock_moves_from ON stock_moves (from_id);
+  CREATE INDEX IF NOT EXISTS stock_moves_to ON stock_moves (to_id);
+  CREATE INDEX IF NOT EXISTS stock_moves_undo ON stock_moves (undo_of);`);
   salesReady = true;
 }
+
+/* ---------------------------------------------------------------- history */
+
+// Every change to who holds what is written down in stock_moves, in the same transaction as the change: moves between
+// founders, count edits, purchases, sales, stock used at (or given back from) events, and equipment changing hands or
+// state. Names are kept on the row, so it still reads right after a product, person or event is gone. It's only a
+// record: no money, points or fund comes from it. Kinds: moved, edited, added, bought, purchase_undone, not_bought, sold,
+// sale_undone, event_used, event_returned, equipment (the History tab's labels: client/src/pages/stock/History.jsx).
+
+const personName = (id) => (id ? db.prepare('SELECT name FROM people WHERE id = ?').get(Number(id))?.name ?? null : null);
+const num = (v) => (v == null || v === '' ? null : Number(v));
+
+/** Writes one history row; returns its id. Give itemId (a product) or equipmentId. */
+export function logStock({ kind, itemId = null, equipmentId = null, from = null, to = null, qty = null, detail = null, note = null,
+  eventId = null, undoOf = null, userId = null, date = null }) {
+  stockSalesReady();
+  const thing = itemId ? db.prepare('SELECT name, unit FROM stock_items WHERE id = ?').get(Number(itemId))
+    : db.prepare('SELECT name, NULL AS unit FROM equipment WHERE id = ?').get(Number(equipmentId));
+  return Number(db.prepare(`INSERT INTO stock_moves (date, kind, item_id, equipment_id, item_name, unit, from_id, from_name, to_id, to_name, qty,
+    detail, note, event_id, undo_of, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+    date || localDay(), kind, num(itemId), num(equipmentId), thing?.name ?? '?', thing?.unit ?? null, num(from), personName(from), num(to), personName(to),
+    num(qty), detail, note?.trim().slice(0, 200) || null, num(eventId), num(undoOf), num(userId)).lastInsertRowid);
+}
+
+/** The event's name, for history rows about it. */
+export const eventName = (id) => db.prepare('SELECT name FROM events WHERE id = ?').get(id)?.name ?? null;
 
 /** Whether this business sells stock (stock is on); makes sure the sales table exists when it does. */
 export function hasStockSales() {
@@ -128,6 +179,7 @@ export function recordSale(b, userId) {
   const price = toBani(b.unit_price), date = b.date || today();
   const note = b.note?.trim() || null;
   db.prepare('UPDATE stock_holdings SET qty = qty - ? WHERE item_id = ? AND person_id = ?').run(qty, item.id, seller);
+  logStock({ kind: 'sold', itemId: item.id, from: seller, qty, note, userId, date: b.date || null });
   const total = Math.round(price * qty);
   const txId = total > 0 ? Number(db.prepare(`INSERT INTO transactions (event_id, kind, category_id, amount, date, description, fund_sport_id, created_by)
     VALUES (NULL, 'income', ?, ?, ?, ?, ?, ?)`).run(saleCategory(), total, date,
@@ -137,10 +189,10 @@ export function recordSale(b, userId) {
 }
 
 /** Undoes a sale: the quantity goes back to the seller, its money leaves the fund, its points go. */
-export function deleteSale(id) {
+export function deleteSale(id, userId) {
   const s = db.prepare('SELECT * FROM stock_sales WHERE id = ?').get(id);
   need(s, 'Sale not found');
-  returnStock({ item_id: s.item_id, person_id: s.seller_id, qty: s.qty });
+  returnStock({ item_id: s.item_id, person_id: s.seller_id, qty: s.qty }, { kind: 'sale_undone', userId });
   if (s.transaction_id) db.prepare('DELETE FROM transactions WHERE id = ?').run(s.transaction_id);
   db.prepare('DELETE FROM stock_sales WHERE id = ?').run(s.id);
 }
@@ -158,9 +210,17 @@ export function takeStock(item, personId, qty) {
   return held;
 }
 
-/** Gives a used-up event stock line back to whoever it was taken from. */
-export function returnStock(s) {
+/** Gives a used-up event stock line (or an undone sale) back to whoever it was taken from, and notes it (`log`: kind, userId). */
+export function returnStock(s, log) {
   if (!s.person_id || s.kept) return;
   db.prepare(`INSERT INTO stock_holdings (item_id, person_id, qty) VALUES (?, ?, ?)
     ON CONFLICT(item_id, person_id) DO UPDATE SET qty = qty + excluded.qty`).run(s.item_id, s.person_id, s.qty);
+  const event = s.event_id ? { eventId: s.event_id, detail: eventName(s.event_id) } : {};
+  logStock({ itemId: s.item_id, to: s.person_id, qty: s.qty, ...event, ...log });
+}
+
+/** Takes a used-up event stock line off its holder, and notes it. */
+export function useStock(s, userId) {
+  db.prepare('UPDATE stock_holdings SET qty = qty - ? WHERE item_id = ? AND person_id = ?').run(Number(s.qty), s.item_id, s.person_id);
+  logStock({ kind: 'event_used', itemId: s.item_id, from: s.person_id, qty: s.qty, eventId: s.event_id, detail: eventName(s.event_id), userId });
 }

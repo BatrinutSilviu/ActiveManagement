@@ -1,6 +1,7 @@
 // Equipment the community keeps and reuses (balls, mats, rackets…).
 import express from 'express';
-import { db } from '../db.js';
+import { db, tx } from '../db.js';
+import { logStock } from '../domain/stock.js';
 import { toBani, toRon } from '../domain/money.js';
 import { idParam, isDate, need } from '../http.js';
 
@@ -25,19 +26,39 @@ router.get('/equipment', (req, res) => {
     ORDER BY q.name COLLATE NOCASE, q.id`).all().map((q) => ({ ...q, unit_cost: toRon(q.unit_cost) })));
 });
 
+// Who has an item (NULL = in storage) and its state are noted in the stock history whenever they change.
 router.post('/equipment', (req, res) => {
-  const { lastInsertRowid } = db.prepare(`INSERT INTO equipment (name, sport_id, qty, unit_cost, bought_on, state, person_id, notes)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(...readEquipment(req.body));
-  res.json({ id: Number(lastInsertRowid) });
+  const row = readEquipment(req.body);
+  const id = tx(() => {
+    const id = Number(db.prepare(`INSERT INTO equipment (name, sport_id, qty, unit_cost, bought_on, state, person_id, notes)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(...row).lastInsertRowid);
+    logStock({ kind: 'equipment', equipmentId: id, to: row[6], qty: row[2], detail: 'new', userId: req.user.id });
+    return id;
+  });
+  res.json({ id });
 });
 
 router.put('/equipment/:id', (req, res) => {
-  db.prepare(`UPDATE equipment SET name = ?, sport_id = ?, qty = ?, unit_cost = ?, bought_on = ?, state = ?, person_id = ?, notes = ?
-    WHERE id = ?`).run(...readEquipment(req.body), idParam(req));
+  const row = readEquipment(req.body);
+  tx(() => {
+    const old = db.prepare('SELECT person_id, state, qty FROM equipment WHERE id = ?').get(idParam(req));
+    need(old, 'Equipment not found');
+    db.prepare(`UPDATE equipment SET name = ?, sport_id = ?, qty = ?, unit_cost = ?, bought_on = ?, state = ?, person_id = ?, notes = ?
+      WHERE id = ?`).run(...row, idParam(req));
+    const [, , qty, , , state, person] = row;
+    if (old.person_id !== person || old.state !== state) {
+      logStock({ kind: 'equipment', equipmentId: idParam(req), from: old.person_id, to: person, qty,
+        detail: old.state !== state ? `${old.state} → ${state}` : null, userId: req.user.id });
+    }
+  });
   res.json({ ok: true });
 });
 
 router.delete('/equipment/:id', (req, res) => {
-  db.prepare('DELETE FROM equipment WHERE id = ?').run(idParam(req));
+  tx(() => {
+    const old = db.prepare('SELECT person_id, qty FROM equipment WHERE id = ?').get(idParam(req));
+    if (old) logStock({ kind: 'equipment', equipmentId: idParam(req), from: old.person_id, qty: old.qty, detail: 'deleted', userId: req.user.id });
+    db.prepare('DELETE FROM equipment WHERE id = ?').run(idParam(req));
+  });
   res.json({ ok: true });
 });

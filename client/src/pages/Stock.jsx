@@ -13,6 +13,7 @@ import { MoveForm } from './stock/MoveForm.jsx';
 import { InlineNumber } from './stock/InlineNumber.jsx';
 import { Purchases } from './stock/Purchases.jsx';
 import { Sales } from './stock/Sales.jsx';
+import { History } from './stock/History.jsx';
 import { SellForm } from './stock/SellForm.jsx';
 import { Category } from './stock/Category.jsx';
 
@@ -68,10 +69,12 @@ export default function Stock() {
           <button className={view === 'purchases' ? 'on' : ''} onClick={() => setView('purchases')}>{t('Purchases')}</button>
           <button className={view === 'sales' ? 'on' : ''} onClick={() => setView('sales')}>{t('Sales')}</button>
           <button className={view === 'equipment' ? 'on' : ''} onClick={() => setView('equipment')}>{t('Equipment')}</button>
+          <button className={view === 'history' ? 'on' : ''} onClick={() => setView('history')}>{t('History')}</button>
         </div>
         {view !== 'equipment' && error && <div className="error-box">{error}</div>}
         {view === 'equipment' ? <Equipment form={form} setForm={setForm} /> : view === 'purchases' ? <Purchases run={run} founders={founders} onChanged={refresh} />
-          : view === 'sales' ? <Sales run={run} /> : <>
+          : view === 'sales' ? <Sales run={run} />
+          : view === 'history' ? <History items={items} people={allPeople} onChanged={refresh} /> : <>
         <div className="grid grid-kpi">
           <Kpi label={t('Stock value')} icon={IconBox} tone="profit" value={money0(totalValue)} sub={tn(items.length, '{n} product', '{n} products')} />
           <Kpi label={t('People holding stock')} icon={IconUsers} value={holders.length} sub={holders.map((h) => h.name.split(' ')[0]).join(', ') || '—'} />

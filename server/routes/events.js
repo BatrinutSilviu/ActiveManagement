@@ -166,7 +166,9 @@ router.put('/events/:id/status', (req, res) => {
 // Deleting an event gives its used stock back to whoever it was taken from.
 router.delete('/events/:id', (req, res) => {
   tx(() => {
-    for (const s of db.prepare('SELECT * FROM event_stock WHERE event_id = ?').all(idParam(req))) returnStock(s);
+    for (const s of db.prepare('SELECT * FROM event_stock WHERE event_id = ?').all(idParam(req))) {
+      returnStock(s, { kind: 'event_returned', userId: req.user.id });
+    }
     // Vouchers used at it become unused again, and their cost leaves the fund.
     for (const v of db.prepare('SELECT * FROM vouchers WHERE used_event_id = ?').all(idParam(req))) unuseVoucher(v);
     db.prepare('DELETE FROM events WHERE id = ?').run(idParam(req));

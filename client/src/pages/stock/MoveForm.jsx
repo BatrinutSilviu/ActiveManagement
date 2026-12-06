@@ -7,7 +7,7 @@ import { t } from '../../i18n/index.js';
 import { blankPurchase, purchaseBody, PurchaseFields } from './PurchaseFields.jsx';
 
 export function MoveForm({ item, people, founders, mode, onClose, onSaved }) {
-  const [f, setF] = useState({ from: mode === 'move' ? item.holdings[0]?.person_id || '' : '', to: '', person_id: '', qty: '' });
+  const [f, setF] = useState({ from: mode === 'move' ? item.holdings[0]?.person_id || '' : '', to: '', person_id: '', qty: '', note: '' });
   const [purchase, setPurchase] = useState(blankPurchase);
   const [error, setError] = useState(null);
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
@@ -17,9 +17,9 @@ export function MoveForm({ item, people, founders, mode, onClose, onSaved }) {
   const save = async () => {
     try {
       if (mode === 'add' && !purchase.how) throw new Error(t('Choose where it comes from'));
-      if (mode === 'add' && purchase.how === 'moved') await api.post('/stock/transfer', { item_id: item.id, from: Number(f.from), to: Number(f.person_id), qty: f.qty });
-      else if (mode === 'add') await api.put('/stock/holdings', { item_id: item.id, person_id: f.person_id, qty: f.qty, mode: 'add', ...purchaseBody(purchase, f.person_id, f.qty, item.unit_price) });
-      else await api.post('/stock/transfer', { item_id: item.id, from: Number(f.from), to: Number(f.to), qty: f.qty });
+      if (mode === 'add' && purchase.how === 'moved') await api.post('/stock/transfer', { item_id: item.id, from: Number(f.from), to: Number(f.person_id), qty: f.qty, note: f.note });
+      else if (mode === 'add') await api.put('/stock/holdings', { item_id: item.id, person_id: f.person_id, qty: f.qty, mode: 'add', ...purchaseBody(purchase, f.person_id, f.qty, item.unit_price), note: f.note });
+      else await api.post('/stock/transfer', { item_id: item.id, from: Number(f.from), to: Number(f.to), qty: f.qty, note: f.note });
       onSaved();
     } catch (e) { setError(e.message); }
   };
@@ -61,6 +61,9 @@ export function MoveForm({ item, people, founders, mode, onClose, onSaved }) {
             </Select>
           </label>
         )}
+        <label className="field" style={{ gridColumn: '1 / -1' }}>{t('Note')}
+          <input value={f.note} maxLength={200} onChange={set('note')} placeholder={t('Why, for the history (optional)')} />
+        </label>
       </div>
       {mode === 'add' && <p className="hint" style={{ margin: 0 }}>{moving ? t('Taken from the first person and added to the second.') : t('Adds to what this person already holds. To correct a count, edit the number in the table.')}</p>}
     </Modal>
