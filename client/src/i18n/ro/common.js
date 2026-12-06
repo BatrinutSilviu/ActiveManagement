@@ -108,7 +108,7 @@ export default {
 
   // shared components: dialogs, lists, pickers, charts, statuses
   'Delete {what}? This cannot be undone.': 'Ștergi {what}? Acțiunea nu poate fi anulată.',
-  'Search…': 'Caută…', 'Search the list': 'Caută în listă', 'Nothing matches “{query}”': 'Nimic nu corespunde cu „{query}”',
+  'Search…': 'Caută…', 'Search the list': 'Caută în listă', Hour: 'Ora', 'Nothing matches “{query}”': 'Nimic nu corespunde cu „{query}”',
   'Add “{name}”': 'Adaugă „{name}”', New: 'Nou', founder: 'fondator', 'Type a name…': 'Scrie un nume…', inactive: 'inactiv',
   'Add “{name}” as a new person': 'Adaugă „{name}” ca persoană nouă',
   Profit: 'Profit', Loss: 'Pierdere', Cumulative: 'Cumulat', 'This period': 'Perioada aceasta', Balance: 'Sold',

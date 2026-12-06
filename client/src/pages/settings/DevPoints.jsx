@@ -5,7 +5,7 @@ import { api } from '../../api.js';
 import { useApi } from '../../hooks.js';
 import { number } from '../../format.js';
 import Select from '../../components/Select.jsx';
-import { t } from '../../i18n/index.js';
+import { dateLocale, t } from '../../i18n/index.js';
 
 const hours = (min) => number(Math.round((min / 60) * 100) / 100);
 
@@ -55,7 +55,7 @@ export function DevPoints() {
         <div className="full" style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
           <button className="btn" disabled={!f}>{t('Save')}</button>
           <button type="button" className="btn" onClick={runNow} disabled={busy || !!f}>{busy ? t('Counting…') : t('Count now')}</button>
-          <span className="hint">{[s.at && t('Last counted {when}', { when: new Date(s.at).toLocaleString() }),
+          <span className="hint">{[s.at && t('Last counted {when}', { when: new Date(s.at).toLocaleString(dateLocale(), { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) }),
             !data.token && t('No GITHUB_TOKEN on the server: private repos are skipped')].filter(Boolean).join(' · ')}</span>
         </div>
         {s.errors?.length > 0 && <div className="full error-box">{s.errors.join(' · ')}</div>}

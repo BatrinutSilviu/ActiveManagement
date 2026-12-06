@@ -1,4 +1,4 @@
-import { dateLocale, onLanguage } from './i18n/index.js';
+import { dateLocale } from './i18n/index.js';
 // Money and numbers in the business's currency and number format (Settings → Business), set once it's loaded.
 /** The currency code, for labels like "Amount (RON)". */
 export let CURRENCY = 'RON';
@@ -27,14 +27,13 @@ export const compact = (v) => {
   return num.format(v);
 };
 
-// Month names in the app's language (live bindings: they change when the language does).
+// Month names, in Romanian like every date (dateLocale).
 const monthNames = (month) => Array.from({ length: 12 }, (_, i) => {
   const s = new Date(2000, i, 1).toLocaleDateString(dateLocale(), { month });
   return (s[0].toUpperCase() + s.slice(1)).replace(/\.$/, '');
 });
-export let MONTHS = monthNames('short');
-export let MONTHS_LONG = monthNames('long');
-onLanguage(() => { MONTHS = monthNames('short'); MONTHS_LONG = monthNames('long'); });
+export const MONTHS = monthNames('short');
+export const MONTHS_LONG = monthNames('long');
 
 export const pctLabel = (v) => `${Math.round(v * 10) / 10}%`;
 export const monthName = (ym) => `${MONTHS_LONG[Number(ym.slice(5, 7)) - 1]} ${ym.slice(0, 4)}`;

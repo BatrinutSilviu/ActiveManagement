@@ -40,13 +40,12 @@ export const sessionMinutes = (a) => (a.start_time && a.end_time ? minutesOf(a.e
 const hours = (min) => { const h = Math.floor(min / 60), m = min % 60; return h && m ? `${h} h ${m} min` : h ? `${h} h` : `${m} min`; };
 
 const wordsOf = (business) => WORDS[business?.language] || WORDS.en;
-const formatDay = (business, s) => new Date(`${s}T12:00:00Z`).toLocaleDateString(business?.locale || 'ro-RO',
+const formatDay = (s) => new Date(`${s}T12:00:00Z`).toLocaleDateString('ro-RO',
   { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'UTC' });
 
 /** Starts an A4 PDF written to `out`: the business's name, the title and the `lines` under it ([label, value]). */
 function startPdf(out, business, title, lines) {
-  const w = wordsOf(business), locale = business?.locale || 'ro-RO';
-  const day = (d) => formatDay(business, d);
+  const w = wordsOf(business);
   const doc = new PDFDocument({ size: 'A4', margin: 40, bufferPages: true, info: { Title: [title, lines[0]?.[1]].filter(Boolean).join(' — ') } });
   doc.registerFont('r', REGULAR).registerFont('b', BOLD);
   doc.pipe(out);
@@ -56,7 +55,7 @@ function startPdf(out, business, title, lines) {
   for (const [label, value] of lines) doc.font('b').text(`${label}: `, { continued: true }).font('r').text(value);
   doc.moveDown(1);
   const left = doc.page.margins.left, width = doc.page.width - left - doc.page.margins.right;
-  return { doc, w, locale, day, left, width };
+  return { doc, w, left, width };
 }
 
 /** A table across the page: cols [{ label, w, right }], one col with w 0 taking the rest. Returns row(cells, { bold })
@@ -89,8 +88,8 @@ function table({ doc, left, width }, cols) {
 }
 
 /** Footer on every page (when it was made, and the page number), then ends the PDF. */
-function finishPdf({ doc, w, locale, left, width }) {
-  const made = `${w.made} ${new Date().toLocaleString(locale, { timeZone: 'Europe/Bucharest', dateStyle: 'short', timeStyle: 'short' })}`;
+function finishPdf({ doc, w, left, width }) {
+  const made = `${w.made} ${new Date().toLocaleString('ro-RO', { timeZone: 'Europe/Bucharest', dateStyle: 'short', timeStyle: 'short' })}`;
   const range = doc.bufferedPageRange();
   for (let i = 0; i < range.count; i++) {
     doc.switchToPage(range.start + i);
@@ -109,8 +108,8 @@ function finishPdf({ doc, w, locale, left, width }) {
  *  dates: [{ date, minutes, place }], duration }), shown in the same table, before the sessions. */
 export function writeSessionsPdf(out, { business, client, from, to, sessions, history = [] }) {
   const w = wordsOf(business);
-  const pdf = startPdf(out, business, w.title, [[w.patient, client.name], [w.period, `${formatDay(business, from)} – ${formatDay(business, to)}`]]);
-  const { doc, day, left } = pdf;
+  const pdf = startPdf(out, business, w.title, [[w.patient, client.name], [w.period, `${formatDay(from)} – ${formatDay(to)}`]]);
+  const { doc, left } = pdf;
   const { row, header } = table(pdf, [
     { label: w.date, w: 64 }, { label: w.time, w: 66 }, { label: w.service, w: 120 }, { label: w.therapist, w: 100 },
     { label: w.place, w: 0 }, { label: w.duration, w: 80, right: true },
@@ -124,10 +123,10 @@ export function writeSessionsPdf(out, { business, client, from, to, sessions, hi
   const rows = [
     ...history.filter((h) => h.kind !== 'dates').map((h) => ({ date: '—', time: '', service: h.service_name, place: [w.history, h.place, w.inHours].filter(Boolean).join(' · '), min: Math.round(h.hours * 60), count: 0 })),
     ...history.filter((h) => h.kind === 'dates').flatMap((h) => h.dates.map((d) => ({
-      sort: d.date, date: day(d.date), service: h.service_name, place: [w.history, d.place].filter(Boolean).join(' · '), min: d.minutes || h.duration || null, count: 1,
+      sort: d.date, date: formatDay(d.date), service: h.service_name, place: [w.history, d.place].filter(Boolean).join(' · '), min: d.minutes || h.duration || null, count: 1,
     }))).sort((x, y) => x.sort.localeCompare(y.sort)),
     ...sessions.map((a) => ({
-      date: day(a.date), time: [a.start_time, a.end_time].filter(Boolean).join('–'), service: a.type_name, therapist: a.therapist,
+      date: formatDay(a.date), time: [a.start_time, a.end_time].filter(Boolean).join('–'), service: a.type_name, therapist: a.therapist,
       place: where(a), min: sessionMinutes(a), count: 1,
     })),
   ];
@@ -152,7 +151,7 @@ export function writeSessionsPdf(out, { business, client, from, to, sessions, hi
  *  done, cancelled and their total in columns of their own). Only names and counts: nothing else about the patients. */
 export function writeEntityPdf(out, { business, entity, from, to, status = 'done', patients }) {
   const w = wordsOf(business);
-  const pdf = startPdf(out, business, w.entityTitle, [[w.entity, entity], [w.period, `${formatDay(business, from)} – ${formatDay(business, to)}`],
+  const pdf = startPdf(out, business, w.entityTitle, [[w.entity, entity], [w.period, `${formatDay(from)} – ${formatDay(to)}`],
     [w.count, w.filters[status]]]);
   const { doc } = pdf;
   // The number columns, each a count of a service's sessions ({ done, cancelled }).

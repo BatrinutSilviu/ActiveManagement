@@ -15,18 +15,15 @@ export const LANGUAGES = { en: 'English', ro: 'Română' };
 
 let lang = 'en';
 let dict = null;
-const listeners = new Set();
 
 export function setLanguage(l) {
   lang = DICTS[l] ? l : 'en';
   dict = DICTS[lang] || null;
   document.documentElement.lang = lang;
-  for (const f of listeners) f(lang);
 }
 export const language = () => lang;
-export const onLanguage = (f) => { listeners.add(f); return () => listeners.delete(f); };
-/** For dates and times: "ro-RO" or "en-GB". */
-export const dateLocale = () => (lang === 'ro' ? 'ro-RO' : 'en-GB');
+/** For dates and times: always Romanian ("6 dec. 2026", 24-hour "14:30"), whatever the app's language. */
+export const dateLocale = () => 'ro-RO';
 
 export function t(s, vars) {
   if (s == null) return s;

@@ -6,10 +6,11 @@ import { useApi } from '../../hooks.js';
 import { useBusiness } from '../../business.js';
 import Modal, { confirmDelete } from '../../components/Modal.jsx';
 import { IconArrowDown, IconArrowUp, IconPlus, IconTrash, IconX } from '../../components/Icons.jsx';
-import { dateLocale, t, tn } from '../../i18n/index.js';
+import { t, tn } from '../../i18n/index.js';
+import { number } from '../../format.js';
 import { dayMonth, mapsUrl, weekday } from './common.jsx';
 
-export const km = (n) => `${Number(n).toLocaleString(dateLocale(), { maximumFractionDigits: 1 })} km`;
+export const km = (n) => `${number(Number(n))} km`;
 
 const sameStops = (a, b) => a.length === b.length && a.every((s, i) => s.address === b[i].address);
 

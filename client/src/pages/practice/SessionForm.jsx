@@ -6,6 +6,7 @@ import { useBusiness } from '../../business.js';
 import { CURRENCY, money0 } from '../../format.js';
 import Modal from '../../components/Modal.jsx';
 import Select from '../../components/Select.jsx';
+import TimeSelect from '../../components/TimeSelect.jsx';
 import { IconCopy, IconTrash } from '../../components/Icons.jsx';
 import { confirmDelete } from '../../components/Modal.jsx';
 import { t, tn } from '../../i18n/index.js';
@@ -92,7 +93,7 @@ export default function SessionForm({ session: given, clientId, date, onClose, o
     return `${String(Math.floor(end / 60)).padStart(2, '0')}:${String(end % 60).padStart(2, '0')}`;
   };
   const typeOf = (id) => types?.find((x) => String(x.id) === String(id));
-  const pickStart = (e) => setF({ ...f, start_time: e.target.value, end_time: endFor(e.target.value, typeOf(f.type_id)) ?? f.end_time });
+  const pickStart = (v) => setF({ ...f, start_time: v, end_time: endFor(v, typeOf(f.type_id)) ?? f.end_time });
   const pickType = (e) => {
     setSwitched(null);
     const ty = typeOf(e.target.value);
@@ -222,8 +223,8 @@ export default function SessionForm({ session: given, clientId, date, onClose, o
           </label>
         )}
         <label className="field">{t('Date')}<input type="date" value={f.date} onChange={set('date')} required /></label>
-        <label className="field half">{t('From')}<input type="time" value={f.start_time || ''} onChange={pickStart} /></label>
-        <label className="field half">{t('To')}<input type="time" value={f.end_time || ''} onChange={set('end_time')} /></label>
+        <div className="field half">{t('From')}<TimeSelect value={f.start_time || ''} onChange={pickStart} /></div>
+        <div className="field half">{t('To')}<TimeSelect value={f.end_time || ''} onChange={(v) => setF({ ...f, end_time: v })} /></div>
         {!session?.series_id && (
           <div className="field full repeat-box">
             <label className="check"><input type="checkbox" checked={f.repeat} onChange={(e) => toggleRepeat(e.target.checked)} />{t('Repeats every week')}</label>

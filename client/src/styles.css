@@ -305,6 +305,9 @@ input[type='date']::-webkit-calendar-picker-indicator { opacity: .55; cursor: po
 .select-value.is-blank { color: var(--muted); font-weight: 450; }
 .select.open { border-color: var(--accent); box-shadow: var(--ring); background-image: var(--chevron-up); }
 .select-required { position: absolute; opacity: 0; width: 1px; height: 1px; padding: 0; border: 0; pointer-events: none; }
+/* TimeSelect: hour : minutes side by side, narrow enough for a .half field on a 360px phone. */
+.time-select { display: flex; align-items: center; gap: 4px; min-width: 0; font-weight: 550; color: var(--muted); }
+.time-select .select { flex: 1 1 0; padding-left: 10px; padding-right: 26px; background-position: right 6px center; background-size: 16px 16px; }
 .select-pop {
   position: fixed; z-index: 70; display: flex; flex-direction: column; padding: 6px; overflow: hidden;
   background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 12px;

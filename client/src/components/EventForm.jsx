@@ -6,6 +6,7 @@ import { useApi, usePermissions } from '../hooks.js';
 import { useBusiness } from '../business.js';
 import { CURRENCY, money, number, today } from '../format.js';
 import Select from './Select.jsx';
+import TimeSelect from './TimeSelect.jsx';
 import { t, tn } from '../i18n/index.js';
 
 // Getters, so the labels follow the language wherever they're read (StatusBadge too).
@@ -192,12 +193,12 @@ export default function EventForm({ event, copyOf, copyCosts = 0, onClose, onSav
           {venueCost > 0 && <> · {t('venue:')} <strong>−{money(venueCost)}</strong><span className="muted">{fixedVenue ? ` (${t('fixed')})` : ` (${people} × ${money(venue)})`}</span></>}
           <span className="muted">{reductions.length ? reductions.map((r) => ` · ${r}`).join('') : ` · ${t('members and discounts are added on the event page')}`}</span>
         </div>
-        <label className="field">{t('Starts at')} <span className="hint">{t('(optional)')}</span>
-          <input type="time" value={f.start_time || ''} onChange={set('start_time')} />
-        </label>
-        <label className="field">{t('Ends at')} <span className="hint">{t('(optional)')}</span>
-          <input type="time" value={f.end_time || ''} onChange={set('end_time')} />
-        </label>
+        <div className="field">{t('Starts at')} <span className="hint">{t('(optional)')}</span>
+          <TimeSelect value={f.start_time || ''} onChange={(v) => setF({ ...f, start_time: v })} />
+        </div>
+        <div className="field">{t('Ends at')} <span className="hint">{t('(optional)')}</span>
+          <TimeSelect value={f.end_time || ''} onChange={(v) => setF({ ...f, end_time: v })} />
+        </div>
         <label className="field">{t('Location')}
           <input value={f.location || ''} onChange={set('location')} placeholder={t('Venue')} />
         </label>

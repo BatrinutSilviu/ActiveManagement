@@ -2,7 +2,7 @@ import {
   Bar, BarChart, CartesianGrid, Cell, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from 'recharts';
 import { useChartColors } from '../hooks.js';
-import { compact, money, money0, signedMoney } from '../format.js';
+import { compact, date, money, money0, signedMoney } from '../format.js';
 import { t } from '../i18n/index.js';
 
 const axisProps = (c) => ({
@@ -239,7 +239,7 @@ export function EventProfitList({ events, onOpen }) {
         const left = hasNeg ? (e.profit >= 0 ? 50 : 50 - w) : 0;
         return (
           <div className="bar-row" key={e.id} style={{ cursor: onOpen ? 'pointer' : undefined }} onClick={() => onOpen?.(e)}
-            title={`${e.name} · ${e.date}: ${t('income {income}, expenses {expenses}', { income: money(e.income), expenses: money(e.expenses) })}`}>
+            title={`${e.name} · ${date(e.date)}: ${t('income {income}, expenses {expenses}', { income: money(e.income), expenses: money(e.expenses) })}`}>
             <span className="name">{e.name}</span>
             <div className="track" style={{ position: 'relative', background: 'transparent' }}>
               {hasNeg && <div style={{ position: 'absolute', left: '50%', top: -3, bottom: -3, width: 1, background: c.axis }} />}
