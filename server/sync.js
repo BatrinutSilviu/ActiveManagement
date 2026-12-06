@@ -1,6 +1,6 @@
 // Events created in the community's other apps are pushed here (POST /api/integrations/events) and
 // become events in this app: padel tournaments from padel.activetimisoara.ro, hikes, via ferratas and general events
-// from hikes.activetimisoara.ro. Each app sends its own record as it is; this file turns it into the
+// from events.activetimisoara.ro. Each app sends its own record as it is; this file turns it into the
 // fields of an event. See upsertSyncedEvent in domain/eventSync.js for how they're applied.
 
 import { localDay } from './http.js';

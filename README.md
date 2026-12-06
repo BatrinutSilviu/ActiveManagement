@@ -104,7 +104,7 @@ and fund movements as one import that can be undone from the Import page. Runnin
 ## Events from the padel and hikes apps
 
 Tournaments created in the padel app (padel.activetimisoara.ro) and hikes, via ferratas and general events (member
-events too) from the events site (hikes.activetimisoara.ro) become events here automatically. Both apps push every change to
+events too) from the events site (events.activetimisoara.ro) become events here automatically. Both apps push every change to
 `POST /api/integrations/events` with a shared secret; the mapping is in `server/sync.js`.
 
 - Created as live events (hike drafts too, noted as drafts); nothing dated before `SYNC_FROM` (default 2026-11-04).

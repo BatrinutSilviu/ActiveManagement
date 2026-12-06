@@ -21,7 +21,7 @@ const APPS = [
 // Every public site, in the order the overview shows them.
 const SITES = [
   { key: 'padel', name: 'Padel', url: 'https://padel.activetimisoara.ro' },
-  { key: 'hikes', name: 'Hikes & events', url: 'https://hikes.activetimisoara.ro' },
+  { key: 'hikes', name: 'Events', url: 'https://events.activetimisoara.ro' },
   { key: 'management', name: 'Management', url: 'https://management.activetimisoara.ro' },
   { key: 'kidokinetiq', name: 'Kidokinetiq', url: 'https://admin.kidokinetiq.ro' },
   { key: 'website', name: 'Website', url: 'https://activetimisoara.ro' },
