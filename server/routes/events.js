@@ -4,7 +4,7 @@ import { db, getTaskShares, tx } from '../db.js';
 import { r2, toBani, toRon } from '../domain/money.js';
 import { IS_MEMBER_SQL, repriceEvent } from '../domain/pricing.js';
 import { returnStock } from '../domain/stock.js';
-import { addTask, eventTaskShares, manualTaskPoints, TASKS } from '../domain/tasks.js';
+import { addTask, defaultSkippedTasks, eventTaskShares, manualTaskPoints, skippedForSport, skippedTaskList, TASKS } from '../domain/tasks.js';
 import { checkVersion } from '../domain/versions.js';
 import { unuseVoucher } from '../domain/vouchers.js';
 import { discountDroppedSql, LIVE, loadEvents, ownPriceSql, paidInSql, taskLines } from '../finance.js';
@@ -45,7 +45,7 @@ router.get('/events/:id', (req, res) => {
   const [e] = loadEvents('WHERE e.id = ?', [idParam(req)]);
   if (!e) throw httpError(404, 'Event not found');
   e.tasks = taskLines('t.event_id = ?', [e.id]);
-  e.skippedTasks = String(e.skipped_tasks || '').split(',').filter(Boolean);
+  e.skippedTasks = skippedTaskList(e.skipped_tasks);
   e.taskShares = eventTaskShares(e.skipped_tasks);
   e.usualTaskShares = getTaskShares();
   e.taskPoints = manualTaskPoints(e.task_points);
@@ -114,28 +114,31 @@ function saveTimes(id, b) {
 
 router.post('/events', (req, res) => {
   const id = tx(() => {
+    const fields = readEvent(req.body);
+    // A new event starts without the tasks its sport doesn't need; a copy keeps the copied event's skipped tasks,
+    // except buying, which follows the copy's sport like a new event's (older events all have it).
+    const src = req.body.copy_from ? db.prepare('SELECT * FROM events WHERE id = ?').get(Number(req.body.copy_from)) : null;
+    if (req.body.copy_from) need(src, 'The event to copy no longer exists');
+    const skipped = src ? skippedForSport(src.skipped_tasks, fields[1]) : defaultSkippedTasks(fields[1]);
     const id = Number(db.prepare(`
-      INSERT INTO events (name, type_id, activity_id, date, end_date, location, status, participants, participation_fee, venue_fee, budget, notes, created_by)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(...readEvent(req.body), req.user.id).lastInsertRowid);
+      INSERT INTO events (name, type_id, activity_id, date, end_date, location, status, participants, participation_fee, venue_fee, budget, notes, created_by, skipped_tasks)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(...fields, req.user.id, skipped).lastInsertRowid);
     saveVenue(id, req.body);
     savePriceParts(id, req.body);
     saveTraining(id, req.body);
     saveTimes(id, req.body);
     saveAdvance(id, req.body);
-    // A copy of another event: same skipped tasks, and optionally its own cost / income lines, dated on the new day.
-    const src = req.body.copy_from ? db.prepare('SELECT * FROM events WHERE id = ?').get(Number(req.body.copy_from)) : null;
-    if (req.body.copy_from) need(src, 'The event to copy no longer exists');
-    if (src) {
-      db.prepare('UPDATE events SET skipped_tasks = ? WHERE id = ?').run(src.skipped_tasks || '', id);
-      if (req.body.copy_costs) {
-        const date = db.prepare('SELECT date FROM events WHERE id = ?').get(id).date;
-        db.prepare(`INSERT INTO transactions (event_id, kind, category_id, amount, date, description, payment_method, created_by)
-          SELECT ?, kind, category_id, amount, ?, description, payment_method, ? FROM transactions
-          WHERE event_id = ? AND fund_sport_id IS NULL AND fund_part_id IS NULL ORDER BY id`).run(id, date, req.user.id, src.id);
-      }
+    // A copy of another event can also take its own cost / income lines, dated on the new day.
+    if (src && req.body.copy_costs) {
+      db.prepare(`INSERT INTO transactions (event_id, kind, category_id, amount, date, description, payment_method, created_by)
+        SELECT ?, kind, category_id, amount, ?, description, payment_method, ? FROM transactions
+        WHERE event_id = ? AND fund_sport_id IS NULL AND fund_part_id IS NULL ORDER BY id`).run(id, fields[3] /* the new date */, req.user.id, src.id);
     }
-    // One organiser doing everything: put them on every task (change it on the event page).
-    if (req.body.lead_id) for (const t of TASKS) addTask(id, t, req.body.lead_id);
+    // One organiser doing everything: put them on every task the event needs (change it on the event page).
+    if (req.body.lead_id) {
+      const off = skippedTaskList(skipped);
+      for (const t of TASKS) if (!off.includes(t)) addTask(id, t, req.body.lead_id);
+    }
     return id;
   });
   res.json({ id });
@@ -144,9 +147,18 @@ router.post('/events', (req, res) => {
 router.put('/events/:id', (req, res) => {
   tx(() => {
     checkVersion('events', idParam(req), req.body, 'event');
+    const before = db.prepare('SELECT type_id, skipped_tasks, status FROM events WHERE id = ?').get(idParam(req));
+    const fields = readEvent(req.body);
     db.prepare(`
       UPDATE events SET name = ?, type_id = ?, activity_id = ?, date = ?, end_date = ?, location = ?, status = ?, participants = ?,
-        participation_fee = ?, venue_fee = ?, budget = ?, notes = ? WHERE id = ?`).run(...readEvent(req.body), idParam(req));
+        participation_fee = ?, venue_fee = ?, budget = ?, notes = ? WHERE id = ?`).run(...fields, idParam(req));
+    // Moved to padel from another sport or the other way round: buying is needed or not as for a new event of it.
+    // Other sport changes leave the tasks alone, and a finalized event's points stay as they were. Not for an
+    // organizer: they can't change an event's tasks or points (an admin adds buying back or marks it not needed).
+    if (req.user.role !== ORGANIZER && before && before.status !== 'completed'
+      && defaultSkippedTasks(before.type_id) !== defaultSkippedTasks(fields[1])) {
+      db.prepare('UPDATE events SET skipped_tasks = ? WHERE id = ?').run(skippedForSport(before.skipped_tasks, fields[1], idParam(req)), idParam(req));
+    }
     if ('venue_mode' in req.body) saveVenue(idParam(req), req.body);
     savePriceParts(idParam(req), req.body);
     saveTraining(idParam(req), req.body);

@@ -5,6 +5,7 @@ import { SOURCES, SYNC_FROM, SYNCED_FIELDS } from '../sync.js';
 import { toBani } from './money.js';
 import { whoIs } from './people.js';
 import { repriceEvent } from './pricing.js';
+import { defaultSkippedTasks } from './tasks.js';
 import { LIVE } from '../finance.js';
 
 // Applies the records pushed by the community's other apps (POST /api/integrations/events, see routes/integrations.js)
@@ -71,11 +72,11 @@ export function upsertSyncedEvent(source, externalId, record) {
     const venue = Math.min(m.venue_fee == null ? sport.default_venue_fee || 0 : toBani(m.venue_fee), fee);
     const id = Number(db.prepare(`
       INSERT INTO events (name, type_id, activity_id, date, end_date, start_time, end_time, location, status, participants, participation_fee,
-        venue_fee, advance_fee, notes, prizes, source, external_id, external_url, sync_data, synced_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))`).run(
+        venue_fee, advance_fee, notes, prizes, source, external_id, external_url, sync_data, skipped_tasks, synced_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))`).run(
       m.name, sport.id, activity?.id ?? null, m.date, m.end_date, m.start_time ?? null, m.end_time ?? null, m.location, m.status,
       m.participants, fee, venue, Math.min(toBani(m.advance_fee), fee), m.notes || null, m.prizes ? JSON.stringify(m.prizes) : null,
-      source, externalId, url, JSON.stringify(m)).lastInsertRowid);
+      source, externalId, url, JSON.stringify(m), defaultSkippedTasks(sport.id)).lastInsertRowid);
     syncPartnerPrizes(id, source, externalId, m);
     syncAttendees(id, m, {});
     return { action: 'created', id };

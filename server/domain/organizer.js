@@ -1,6 +1,6 @@
 // Organizer accounts (community events): linked to one person in People, they reach only the events that person has a
 // task on — and on those, run them: edit the event, its attendees, discounts, stock used, costs and income, and see its
-// money. They can create events (and are put on every task of them). They can't finalize or delete an event (they can cancel one), change its
+// money. They can create events (and are put on every task they need). They can't finalize or delete an event (they can cancel one), change its
 // tasks or points, or touch a finalized one. Everything else is refused.
 //
 // checkRole (auth.js) calls organizerCheck for every request of an organizer account: deny by default, each allowed
@@ -26,7 +26,7 @@ const BY_EVENT_QUERY = /^\/(transactions|partner-prizes|vouchers)$/;
 
 /**
  * null when the request is allowed, else the message to refuse it with. May adjust req.body (a new event gets the
- * organizer on all its tasks; an edit keeps the event's status).
+ * organizer on all the tasks it needs; an edit keeps the event's status).
  */
 export function organizerCheck(req) {
   const { method } = req, path = req.path;
@@ -44,7 +44,7 @@ export function organizerCheck(req) {
   }
   if (method === 'POST' && path === '/events') {
     if (req.body.copy_from && own(req.body.copy_from)) return own(req.body.copy_from);
-    req.body.lead_id = req.user.person_id; // they run it: on every task
+    req.body.lead_id = req.user.person_id; // they run it: on every task it needs
     req.body.status = 'planned';
     return req.user.person_id ? null : 'Your account isn’t linked to a person yet';
   }

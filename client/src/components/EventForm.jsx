@@ -235,7 +235,7 @@ export default function EventForm({ event, copyOf, copyCosts = 0, onClose, onSav
               <option value="">— {t('none yet')} —</option>
               {active.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
             </Select>
-            <span className="hint">{t('Put on every task; change who did what on the event page')}</span>
+            <span className="hint">{t('Put on every task the event needs; change who did what on the event page')}</span>
           </label>
         )}
         {!event && !isOrganizer && allPeople && !active.length && <p className="hint full">{t('Add people in Settings → People to pick organisers.')}</p>}

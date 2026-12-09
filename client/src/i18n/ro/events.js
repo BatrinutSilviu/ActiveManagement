@@ -203,7 +203,7 @@ export default {
   '× {n} for this kind of event': '× {n} pentru acest tip de eveniment',
   'this event’s points are set by hand on its page': 'punctele acestui eveniment sunt setate manual pe pagina lui',
   'none yet': 'niciunul încă',
-  'Put on every task; change who did what on the event page': 'Pus pe toate sarcinile; schimbi cine ce a făcut pe pagina evenimentului',
+  'Put on every task the event needs; change who did what on the event page': 'Pus pe toate sarcinile de care e nevoie; schimbi cine ce a făcut pe pagina evenimentului',
   'Add people in Settings → People to pick organisers.': 'Adaugă persoane în Setări → Persoane ca să alegi organizatori.',
   'Logistics, contacts, reminders…': 'Logistică, contacte, mementouri…',
   'Also copy its costs & extra income': 'Copiază și costurile și veniturile suplimentare',

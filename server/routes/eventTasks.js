@@ -1,7 +1,7 @@
 // An event's points and how they're shared out between its tasks (see domain/tasks.js), and its impact points.
 import express from 'express';
 import { db, getPointsRates, tx } from '../db.js';
-import { addTask, HIGHLIGHT_KINDS, manualTaskPoints, TASKS } from '../domain/tasks.js';
+import { addTask, HIGHLIGHT_KINDS, manualTaskPoints, skippedTaskList, TASKS } from '../domain/tasks.js';
 import { idParam, need } from '../http.js';
 
 export const router = express.Router({ caseSensitive: true });
@@ -39,7 +39,7 @@ router.post('/events/:id/tasks/:task/skip', (req, res) => {
   need(TASKS.includes(req.params.task), 'Unknown task');
   const e = db.prepare('SELECT skipped_tasks FROM events WHERE id = ?').get(idParam(req));
   need(e, 'Event not found');
-  const off = new Set(e.skipped_tasks.split(',').filter(Boolean)).add(req.params.task);
+  const off = new Set(skippedTaskList(e.skipped_tasks)).add(req.params.task);
   need(off.size < TASKS.length, 'At least one task has to stay');
   tx(() => {
     db.prepare('DELETE FROM event_tasks WHERE event_id = ? AND task = ?').run(idParam(req), req.params.task);
@@ -53,7 +53,7 @@ router.delete('/events/:id/tasks/:task/skip', (req, res) => {
   const e = db.prepare('SELECT skipped_tasks FROM events WHERE id = ?').get(idParam(req));
   need(e, 'Event not found');
   db.prepare('UPDATE events SET skipped_tasks = ? WHERE id = ?')
-    .run(e.skipped_tasks.split(',').filter((t) => t && t !== req.params.task).join(','), idParam(req));
+    .run(skippedTaskList(e.skipped_tasks).filter((t) => t !== req.params.task).join(','), idParam(req));
   res.json({ ok: true });
 });
 
